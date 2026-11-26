@@ -97,6 +97,14 @@ export class Cloud {
     return d;
   }
 
+  /** users are added / changed only through the server's manage-users function (same as the desktop) */
+  async manageUsers(body) {
+    await this.ensure();
+    const [st, d] = await this._call("POST", "/functions/v1/manage-users", { body });
+    if (st !== 200) throw new CloudError((d && (d.error || d.message)) || `Server error ${st}`, st);
+    return d;
+  }
+
   async changePassword(pw) {
     await this.ensure();
     const [st, d] = await this._call("PUT", "/auth/v1/user", { body: { password: pw } });

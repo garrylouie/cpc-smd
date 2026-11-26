@@ -1,0 +1,569 @@
+// Screens added for full desktop parity: M0 nominations, M2 draft survey, reports, master data,
+// users & roles, audit trail. What each person can do follows their role (same role table as the laptops).
+import * as S from "./store.js";
+import * as M from "./model.js";
+import * as R from "./reports.js";
+import { toHtml, toPdf, toXlsx, deliver, loadExcelLib } from "./rwriter.js";
+import { formSheet } from "./forms.js";
+import { Offline } from "./cloud.js";
+import { h, sheet, toast, confirm, ask, field, select, card, chip, statusChip } from "./ui.js";
+import { currentShiftKey, fmt, fmtDate, fromLocal, iso, local, ms, n0, n2, n4, pct, toInput, dhm } from "./util.js";
+
+const cap = (s) => (s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+const kvRow = (k, v) => h("div", { class: "kvr" }, h("span", {}, k), h("b", {}, v ?? "–"));
+const needNom = (root, app) => {
+  if (app.nom()) return false;
+  root.append(card(null, h("p", { class: "empty" }, "Choose a shipment at the top first.")));
+  return true;
+};
+const notEditable = (row) => toast(row.status === "locked" ? "This record is locked. Ask OM / RM to unlock it for correction."
+  : "This record is " + row.status + ". Ask the reviewer to return it to draft.", "bad");
+
+// ================================================================ reports: preview + files
+export async function openReport(rep) {
+  for (;;) {
+    const v = await sheet(rep.title, h("div", { class: "paperwrap", html: toHtml(rep) }),
+      [{ label: "Close", value: null }, { label: "Excel", value: "xlsx" }, { label: "PDF", kind: "primary", value: "pdf" }]);
+    if (!v) return;
+    try {
+      toast(v === "pdf" ? "Making the PDF…" : "Making the Excel file…");
+      const blob = v === "pdf" ? await toPdf(rep) : await toXlsx(rep);
+      const how = await deliver(blob, `${rep.stem}.${v}`);
+      if (how !== "cancelled") toast(how === "shared" ? "File shared" : `Saved ${rep.stem}.${v} to Downloads`, "good");
+    } catch (e) {
+      console.error(e);
+      toast(e.message || String(e), "bad");
+    }
+  }
+}
+
+// ================================================================ M0 nominations
+function nomFields() {
+  const S1 = "Shipment & cargo", P = "Ship particulars", C = "Commercial / laytime";
+  return [
+    { k: "shipment_no", label: "Shipment no.", req: true, section: S1, ph: "e.g. SH01" },
+    { k: "season", label: "Season", type: "int", req: true, dflt: () => noms.season || local(Date.now()).y, section: S1 },
+    { k: "voyage_no", label: "Voyage no.", section: S1 }, { k: "buyer", label: "Buyer", section: S1 },
+    { k: "nomination_date", label: "Nomination date", type: "date", section: S1 },
+    { k: "state", label: "Status", type: "choice", req: true, opts: M.STATES.map((s) => [s, cap(s)]), dflt: "nominated", section: S1 },
+    { k: "eta", label: "ETA CPC loading anchorage", type: "dt", section: S1 },
+    { k: "max_intake_mt", label: "Max cargo intake (MT)", type: "float", section: S1, hint: "Subject to master's final stowage plan" },
+    { k: "stowage_plan_wmt", label: "Stowage plan (WMT)", type: "float", section: S1 },
+    { k: "bl_qty_wmt", label: "BL quantity (WMT, final)", type: "float", section: S1 },
+    { k: "imo_no", label: "IMO number", req: true, section: P, hint: "A vessel already on record fills in its particulars" },
+    { k: "name", label: "Vessel name", req: true, section: P }, { k: "vessel_type", label: "Type", dflt: "Bulk carrier", section: P },
+    { k: "flag", label: "Flag", section: P }, { k: "year_built", label: "Year built", type: "int", section: P },
+    { k: "class_society", label: "Class", section: P }, { k: "dwt_mt", label: "DWT summer (MT)", type: "float", section: P },
+    { k: "summer_draft_m", label: "Summer draft (m)", type: "float", section: P }, { k: "tpc_mt", label: "TPC at summer draft (MT)", type: "float", section: P },
+    { k: "grt", label: "GRT (international)", type: "float", section: P }, { k: "nrt", label: "NRT (international)", type: "float", section: P },
+    { k: "loa_m", label: "LOA (m)", type: "float", section: P }, { k: "lbp_m", label: "LBP (m)", type: "float", section: P },
+    { k: "beam_m", label: "Beam, extreme (m)", type: "float", section: P }, { k: "depth_moulded_m", label: "Depth moulded (m)", type: "float", section: P },
+    { k: "holds", label: "Holds", type: "int", section: P }, { k: "hatches", label: "Hatches", type: "int", section: P },
+    { k: "cranes_no", label: "Cranes (no.)", type: "int", section: P, hint: "Used for the crane-breakdown count factor" },
+    { k: "crane_swl_t", label: "Crane SWL (t)", type: "float", section: P }, { k: "grabs_no", label: "Grabs (no.)", type: "int", section: P },
+    { k: "grab_cbm", label: "Grab size (m³)", type: "float", section: P }, { k: "grab_type", label: "Grab type", section: P, ph: "e.g. electro-hydraulic" },
+    { k: "gear_notes", label: "Gear notes", type: "textarea", section: P },
+    { k: "cp_load_rate_wmt_day", label: "C/P load rate (WMT/day)", type: "float", req: true, section: C },
+    { k: "dem_rate_usd_day", label: "Demurrage rate (USD PDPR)", type: "float", req: true, section: C },
+    { k: "can_test_factor", label: "Can test count factor (per contract)", type: "float", req: true, dflt: 0.25, section: C, hint: "0.25 = can test counts 25%" },
+    { k: "grace_hours", label: "Grace after 2nd NOR (h)", type: "float", req: true, dflt: 12, section: C },
+    { k: "laytime_start_override", label: "Agreed laytime start (if later)", type: "dt", section: C, hint: "Only if agreed by all parties" },
+    { k: "laytime_start_override_reason", label: "Reason / agreement ref.", type: "textarea", section: C },
+    { k: "laytime_end_override", label: "Laytime end (if not completed loading)", type: "dt", section: C },
+  ];
+}
+
+export function noms(root, app) {
+  const all = M.nominations();
+  const seasons = [...new Set([local(Date.now()).y, ...all.map((n) => n.season)])].sort((a, b) => b - a);
+  if (!noms.season) noms.season = app.nom()?.season || seasons[0];
+  root.append(h("div", { class: "seg", style: "margin:8px 0" }, seasons.slice(0, 4).map((s) =>
+    h("button", { class: noms.season === s ? "on" : "", onclick: () => { noms.season = s; app.refresh(); } }, String(s)))));
+  const list = h("div", { class: "list" });
+  for (const n of all.filter((x) => x.season === noms.season).sort((a, b) => String(a.shipment_no).localeCompare(b.shipment_no))) {
+    list.append(h("div", { class: "item tap", onclick: () => nomSheet(app, n) },
+      h("div", { class: "row1" }, h("span", { class: "t" }, M.nomShort(n)), chip(cap(n.state))),
+      h("div", { class: "muted" }, [n.eta ? `ETA ${fmt(n.eta)}` : null, `${n0(M.cargoQty(n))} WMT`, n.voyage_no ? `Voy ${n.voyage_no}` : null].filter(Boolean).join(" · ")),
+      h("div", {}, statusChip(n.status), n.migrated ? [" ", chip("2026 import")] : null)));
+  }
+  if (!list.childNodes.length) list.append(h("div", { class: "empty" }, `No nominations for ${noms.season}.`));
+  root.append(list);
+  if (M.canEdit("M0")) root.append(h("button", { class: "fab", "aria-label": "New nomination", onclick: () => editNomination(app, null) }, "+"));
+}
+
+async function nomSheet(app, n) {
+  const v = M.vesselOf(n) || {};
+  const r = M.laytimeFor(n);
+  const etas = M.etaHistory(n.id);
+  const body = h("div", {},
+    h("div", { class: "kvlist" }, kvRow("Vessel", `${v.name || ""} (IMO ${v.imo_no || "–"})`), kvRow("Status", cap(n.state)),
+      kvRow("Record", M.STATUS_LABEL[n.status]), kvRow("Voyage / buyer", `${n.voyage_no || "–"} / ${n.buyer || "–"}`),
+      kvRow("ETA", n.eta ? fmt(n.eta) : "–"), kvRow("Cargo", `${n0(M.cargoQty(n))} WMT ${n.bl_qty_wmt ? "(BL)" : "(stowage plan)"}`),
+      kvRow("C/P load rate", `${n0(n.cp_load_rate_wmt_day)} WMT/day`), kvRow("Demurrage", `USD ${n0(n.dem_rate_usd_day)} PDPR`),
+      kvRow("Can test counts", pct(n.can_test_factor)), kvRow("Laytime allowed", `${n4(r.allowedDays)} d`),
+      kvRow("Cranes / grabs", `${v.cranes_no ?? "–"} × ${v.crane_swl_t ?? "–"} t / ${v.grabs_no ?? "–"} × ${v.grab_cbm ?? "–"} m³`)),
+    etas.length ? h("div", {}, h("div", { class: "daygroup" }, "ETA history"),
+      etas.map((e) => h("div", { class: "muted" }, `${fmt(e.eta)} · received ${fmt(e.received_at)}${e.source ? " · " + e.source : ""}`))) : null);
+  const canEd = M.canEdit("M0");
+  const act = await sheet(M.nomShort(n), body, [{ label: "Assessment", value: "assess" }, { label: "Open", value: "open" },
+    ...(canEd ? [{ label: "Edit", kind: "primary", value: "edit" }] : [])]);
+  if (act === "open") { app.pick(n.id); app.go("home"); }
+  if (act === "assess") assessmentSheet(v);
+  if (act === "edit") { if (!M.canChange(n)) return notEditable(n); editNomination(app, n); }
+}
+
+async function editNomination(app, n) {
+  const v = n ? M.vesselOf(n) || {} : {};
+  const vals = n ? { ...n, ...Object.fromEntries(M.VESSEL_FIELDS.map((k) => [k, v[k]])) } : {};
+  if (n && !M.imoValid(vals.imo_no)) vals.imo_no = "";          // placeholder from the 2026 import: enter the real IMO
+  const res = await formSheet(n ? `Edit ${n.shipment_no}` : "New nomination", nomFields(), vals, {
+    onBuild: (f) => {
+      f.inputs.imo_no.addEventListener("change", () => {
+        const found = M.vesselByImo(f.inputs.imo_no.value.trim());
+        if (!found) return;
+        for (const k of M.VESSEL_FIELDS) if (found[k] != null && f.inputs[k]) f.inputs[k].value = found[k];
+        toast(`Particulars of ${found.name} filled in`);
+      });
+    },
+    validate: (x) => {
+      const e = [];
+      if (!M.imoValid(x.imo_no)) e.push("IMO number must be 7 digits with a valid check digit.");
+      if (x.can_test_factor != null && !(x.can_test_factor >= 0 && x.can_test_factor <= 1)) e.push("Can test factor must be between 0 and 1.");
+      if (x.laytime_start_override && !x.laytime_start_override_reason) e.push("Give the reason / agreement for the agreed laytime start.");
+      if (S.live("nomination").some((o) => o.shipment_no === x.shipment_no && o.season === x.season && (!n || o.id !== n.id)))
+        e.push(`Shipment ${x.shipment_no} already exists in ${x.season}.`);
+      return e;
+    },
+  });
+  if (!res || res.action !== "ok") return;
+  const saved = await M.saveNomination(n, res.values);
+  toast(n ? "Nomination saved" : "Nomination added", "good");
+  if (!n) app.pick(saved.id);
+  app.refresh(true);
+}
+
+async function assessmentSheet(v) {
+  if (!v || !v.id) return toast("No vessel on record", "bad");
+  const rows = M.vesselAssessment(v.id);
+  const body = h("div", {}, h("div", { class: "muted" }, `${v.name} – past shipments (completed loading)`),
+    rows.length ? h("div", { class: "tw" }, h("table", { class: "mini" }, h("tr", {}, ["Shipment", "Cargo", "Used d", "Saved d", "Lost d", "Net USD", "Rate/d"].map((t) => h("th", {}, t))),
+      rows.map((r) => h("tr", {}, h("td", {}, `${r.shipment_no} (${r.season})`), h("td", {}, n0(r.cargo)), h("td", {}, n4(r.used)), h("td", {}, n4(r.saved)),
+        h("td", {}, n4(r.lost)), h("td", {}, n2(r.despatch - r.demurrage)), h("td", {}, n0(r.rate_achieved))))))
+      : h("p", { class: "empty" }, "No completed shipments on record for this vessel."));
+  const a = await sheet("Vessel assessment", body, [{ label: "Close", value: null }, { label: "Report", kind: "primary", value: "rep" }]);
+  if (a === "rep") openReport(R.vesselAssessment(v));
+}
+
+// ================================================================ M2 draft survey / daily update
+export function survey(root, app) {
+  if (needNom(root, app)) return;
+  const nom = app.nom();
+  const reps = M.reportsFor(nom.id).slice().reverse();
+  const loaded = reps.reduce((s, r) => s + (r.loaded_today_wmt || 0), 0);
+  const plan = M.cargoQty(nom) || 0;
+  root.append(card(null, h("div", { class: "grid2" },
+    h("div", {}, h("div", { class: "muted" }, "Loaded to date"), h("div", { class: "mid" }, `${n0(loaded)} WMT`)),
+    h("div", {}, h("div", { class: "muted" }, "Balance"), h("div", { class: "mid" }, `${n0(plan - loaded)} WMT`)))));
+  const list = h("div", { class: "list" });
+  for (const r of reps) {
+    list.append(h("div", { class: "item tap", onclick: () => surveySheet(app, nom, r) },
+      h("div", { class: "row1" }, h("span", { class: "t" }, `Report ${r.report_no}`), h("span", { class: "when" }, fmt(r.survey_as_of))),
+      h("div", { class: "muted" }, `${n0(r.loaded_today_wmt)} WMT loaded` + (r.truckloads_today != null ? ` · ${r.truckloads_today} TL` : "")),
+      h("div", {}, statusChip(r.status))));
+  }
+  if (!reps.length) list.append(h("div", { class: "empty" }, "No draft survey reports yet."));
+  root.append(list);
+  if (M.canEdit("M2") && M.canChange(nom)) root.append(h("button", { class: "fab", "aria-label": "New report", onclick: () => editSurvey(app, nom, null) }, "+"));
+}
+
+const surveyFields = () => [
+  { k: "report_no", label: "Report no.", type: "int", req: true },
+  { k: "survey_as_of", label: "Survey as of", type: "dt", req: true },
+  { k: "loaded_today_wmt", label: "Cargo loaded today (WMT)", type: "float", req: true },
+  { k: "truckloads_today", label: "Truckloads today", type: "int", hint: "Leave blank to count them from the LCT trips" },
+  { k: "weather", label: "Weather condition", type: "textarea" }, { k: "sea_condition", label: "Sea condition", type: "textarea" },
+  { k: "etc_remarks", label: "ETC / remarks", type: "textarea" }];
+
+async function editSurvey(app, nom, rep) {
+  let vals = rep;
+  if (!rep) {
+    const l = local(Date.now());
+    let asOf = fromLocal(l.y, l.m, l.d, M.REPORT_CUTOFF_H, 0);
+    if (Date.now() < asOf) asOf -= 864e5;
+    vals = { report_no: M.nextReportNo(nom.id), survey_as_of: iso(asOf) };
+  }
+  const res = await formSheet(rep ? `Edit report ${rep.report_no}` : "New draft survey report", surveyFields(), vals, {
+    validate: (x) => (M.reportsFor(nom.id).some((o) => o.report_no === x.report_no && (!rep || o.id !== rep.id)) ? [`Report no. ${x.report_no} already exists.`] : []),
+  });
+  if (!res || res.action !== "ok") return;
+  if (rep) await M.save("draft_survey_report", res.values, rep);
+  else await M.save("draft_survey_report", { ...res.values, nomination_id: nom.id });
+  toast("Report saved", "good");
+  app.refresh(true);
+}
+
+async function surveySheet(app, nom, rep) {
+  const d = M.dailyUpdate(nom, rep);
+  const cats = Object.fromEntries(S.all("activity_category").map((c) => [c.code, c.name]));
+  const body = h("div", {},
+    h("div", { class: "muted" }, `Coverage ${fmt(d.coverage_start)} – ${fmt(d.coverage_end)} · ${M.STATUS_LABEL[rep.status]}`),
+    h("div", { class: "daygroup" }, "Cargo"),
+    h("div", { class: "kvlist" }, kvRow("Loaded today", `${n0(d.loaded_today)} WMT`), kvRow("Previous", `${n0(d.previous_loaded)} WMT`),
+      kvRow("Loaded to date", `${n0(d.loaded_to_date)} WMT`), kvRow("Balance", `${n0(d.balance)} WMT`), kvRow("% of plan", pct(d.pct_loaded, 1)),
+      kvRow("Average / calendar day", `${n0(d.avg_per_day)} WMT`), kvRow("Running days", n4(d.running_days)),
+      kvRow("Target / day before demurrage", d.target_per_day != null ? `${n0(d.target_per_day)} WMT` : "ON DEMURRAGE")),
+    h("div", { class: "daygroup" }, "Laytime"),
+    h("div", { class: "kvlist" }, kvRow("Allowed", `${n4(d.laytime_allowed)} d`), kvRow("Commenced", d.laytime_start ? fmt(d.laytime_start) : "–"),
+      kvRow("Used today", `${n2(d.time_used_today_h)} h`), ...Object.entries(d.hours_by_category_today).sort((a, b) => b[1] - a[1])
+        .map(([k, v]) => kvRow(`  ${cats[k] || k}`, `${n2(v)} h`)),
+      kvRow("Used to date", `${n4(d.time_used_to_date)} d`), kvRow("Remaining", `${n4(d.time_remaining)} d`)),
+    h("div", { class: "daygroup" }, "Barge monitoring"),
+    h("div", { class: "kvlist" }, kvRow("Truckloads today", d.truckloads_today ?? 0), kvRow("Truck factor", d.truck_factor ? `${n2(d.truck_factor)} WMT/TL` : "–"),
+      kvRow("Truckloads to date", d.truckloads_to_date ?? 0)),
+    d.on_demurrage ? h("p", { class: "bad" }, `Laytime expired ${fmt(d.expiry_time)} – vessel on demurrage.`) : null);
+  const ed = M.canEdit("M2") && M.canChange(rep);
+  const a = await sheet(`Laytime update – report ${rep.report_no}`, body, [...(ed ? [{ label: "Delete", kind: "danger", value: "del" }, { label: "Edit", value: "edit" }] : []),
+    { label: "Report", kind: "primary", value: "rep" }]);
+  if (a === "rep") openReport(R.laytimeUpdate(nom, rep));
+  if (a === "edit") editSurvey(app, nom, rep);
+  if (a === "del" && await confirm("Delete report", `Delete report ${rep.report_no}?`, "Delete", "danger")) {
+    await M.softDelete("draft_survey_report", rep); toast("Report deleted"); app.refresh(true);
+  }
+}
+
+// ================================================================ reports
+const REPORTS = [
+  ["update", "Laytime Update", "Daily report per draft survey"], ["comp", "Laytime Computation", "Time sheet and despatch / demurrage"],
+  ["draft", "Daily Draft Survey Tonnage", "All draft survey reports of a shipment"], ["desp", "Despatch Worksheet", "All completed shipments of a season"],
+  ["lct", "LCT / TnB Movements", "Trip log with cycle times"], ["turn", "Shift Turnover Report", "Per shift and work area"],
+  ["att", "Shift Attendance", "Per shift, with signature column"], ["assess", "Vessel Assessment", "Past shipments of a vessel"]];
+
+export function reports(root, app) {
+  root.append(card(null, h("div", { class: "muted" }, "A4 PDF and Excel, the same layout as the laptops. Records that are not approved print “DRAFT – NOT APPROVED”. Files are made on this phone – no signal needed.")));
+  root.append(h("div", { class: "list" }, REPORTS.map(([k, t, sub]) => h("div", { class: "item tap", onclick: () => reportParams(app, k, t) },
+    h("div", { class: "t" }, t), h("div", { class: "muted" }, sub)))));
+}
+
+async function reportParams(app, kind, title) {
+  const noms = M.nominations();
+  const nomOpts = noms.map((n) => [n.id, M.nomLabel(n)]);
+  const cur = app.nomId || noms[0]?.id || "";
+  let fields;
+  if (["comp", "draft", "lct"].includes(kind)) fields = [{ k: "nom", label: "Shipment", type: "choice", req: true, opts: nomOpts, dflt: cur }];
+  else if (kind === "update") {
+    const nom = app.nom();
+    if (!nom) return toast("Choose a shipment at the top first", "bad");
+    const reps = M.reportsFor(nom.id);
+    if (!reps.length) return toast("No draft survey reports for this shipment", "bad");
+    fields = [{ k: "rep", label: `Report (${nom.shipment_no})`, type: "choice", req: true, opts: reps.map((r) => [r.id, `No. ${r.report_no} – ${fmt(r.survey_as_of)}`]), dflt: reps[reps.length - 1].id }];
+  } else if (kind === "desp") {
+    const seasons = [...new Set(noms.map((n) => n.season))].sort((a, b) => b - a);
+    fields = [{ k: "season", label: "Season", type: "choice", req: true, opts: seasons.map((s) => [String(s), String(s)]), dflt: String(app.nom()?.season || seasons[0]) },
+      { k: "fx", label: "PHP per USD (optional)", type: "float" }];
+  } else if (kind === "turn" || kind === "att") {
+    const k = currentShiftKey();
+    fields = [{ k: "date", label: "Shift date", type: "date", req: true, dflt: k.date },
+      { k: "code", label: "Shift", type: "choice", req: true, opts: [["day", "Day 0700-1900"], ["night", "Night 1900-0700"]], dflt: k.code }];
+    if (kind === "turn") fields.push({ k: "area", label: "Vessel / work area", type: "choice", opts: nomOpts, dflt: cur, hint: "Blank = port / causeway" });
+  } else if (kind === "assess") {
+    const vs = S.live("vessel").sort((a, b) => a.name.localeCompare(b.name));
+    fields = [{ k: "v", label: "Vessel", type: "choice", req: true, opts: vs.map((v) => [v.id, `${v.name} (IMO ${v.imo_no})`]), dflt: M.vesselOf(app.nom())?.id || vs[0]?.id }];
+  }
+  const res = await formSheet(title, fields, {}, { okLabel: "Show report" });
+  if (!res || res.action !== "ok") return;
+  const x = res.values;
+  let rep;
+  if (kind === "update") { const r = S.get("draft_survey_report", x.rep); rep = R.laytimeUpdate(S.get("nomination", r.nomination_id), r); }
+  if (kind === "comp") rep = R.laytimeComputation(S.get("nomination", x.nom));
+  if (kind === "draft") rep = R.draftSurvey(S.get("nomination", x.nom));
+  if (kind === "lct") rep = R.lctTripLog(S.get("nomination", x.nom));
+  if (kind === "desp") rep = R.despatchWorksheet(Number(x.season), x.fx || null);
+  if (kind === "assess") rep = R.vesselAssessment(S.get("vessel", x.v));
+  if (kind === "turn" || kind === "att") {
+    const ws = M.findShift(x.date, x.code);
+    if (!ws) return toast("Nothing recorded for that shift", "bad");
+    if (kind === "att") rep = R.attendance(ws);
+    else {
+      const tr = S.live("turnover_report").find((t) => t.work_shift_id === ws.id && (t.nomination_id || null) === (x.area || null));
+      if (!tr) return toast("No turnover report for that shift and area", "bad");
+      rep = R.turnover(tr);
+    }
+  }
+  openReport(rep);
+}
+
+// ================================================================ master data
+const GROUPS = [["stevedore", "Stevedore"], ["smd_staff", "SMD staff"]];
+const CRAFT_TYPES = [["lct", "LCT"], ["barge", "Barge"], ["tug", "Tug"], ["tug_and_barge", "Tug & barge"]];
+const dm = (deg, pos) => { const h_ = deg >= 0 ? pos : { N: "S", E: "W" }[pos]; const d = Math.abs(deg); return `${Math.floor(d)}° ${((d - Math.floor(d)) * 60).toFixed(3).padStart(6, "0")}'${h_}`; };
+const MASTER = {
+  personnel: { label: "Personnel", fields: [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position", req: true },
+    { k: "grp", label: "Group", type: "choice", req: true, opts: GROUPS, dflt: "stevedore" }, { k: "employer", label: "Employer / contractor" },
+    { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => a.full_name.localeCompare(b.full_name), title: (p) => p.full_name,
+    sub: (p) => `${p.position} · ${GROUPS.find((g) => g[0] === p.grp)?.[1] || p.grp}${p.employer ? " · " + p.employer : ""}` },
+  anchorage_point: { label: "Anchorage", fields: [{ k: "point_no", label: "Point no.", type: "int", req: true }, { k: "name", label: "Name" },
+    { k: "lat_deg", label: "Latitude (decimal °N)", type: "float", req: true }, { k: "lon_deg", label: "Longitude (decimal °E)", type: "float", req: true },
+    { k: "depth_m", label: "Depth (m)", type: "float" }, { k: "distance_nm", label: "Distance (nm)", type: "float" }, { k: "remarks", label: "Remarks", type: "textarea" },
+    { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => a.point_no - b.point_no, title: (p) => M.pointLabel(p),
+    sub: (p) => `${dm(p.lat_deg, "N")}  ${dm(p.lon_deg, "E")}${p.depth_m != null ? ` · ${p.depth_m} m` : ""}${p.distance_nm != null ? ` · ${p.distance_nm} nm` : ""}`,
+    validate: (x, row) => (S.live("anchorage_point").some((o) => o.point_no === x.point_no && (!row || o.id !== row.id)) ? [`Point ${x.point_no} already exists.`] : []) },
+  craft: { label: "LCT / barges", fields: [{ k: "name", label: "Name", req: true }, { k: "craft_type", label: "Type", type: "choice", req: true, opts: CRAFT_TYPES, dflt: "lct" },
+    { k: "owner", label: "Owner / charterer" }, { k: "capacity_mt", label: "Capacity (MT)", type: "float" },
+    { k: "idx_loading_h", label: "Index – loading (h)", type: "float" }, { k: "idx_travel_out_h", label: "Index – causeway → vessel (h)", type: "float" },
+    { k: "idx_unloading_h", label: "Index – vessel unloading (h)", type: "float" }, { k: "idx_travel_back_h", label: "Index – vessel → causeway (h)", type: "float" },
+    { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => a.name.localeCompare(b.name), title: (c) => c.name,
+    sub: (c) => `${CRAFT_TYPES.find((t) => t[0] === c.craft_type)?.[1] || c.craft_type}${c.capacity_mt ? ` · ${n0(c.capacity_mt)} MT` : ""}` +
+      ([c.idx_loading_h, c.idx_travel_out_h, c.idx_unloading_h, c.idx_travel_back_h].every((v) => v != null) ? ` · index cycle ${n2(c.idx_loading_h + c.idx_travel_out_h + c.idx_unloading_h + c.idx_travel_back_h)} h` : "") },
+  loading_point: { label: "Loading points", fields: [{ k: "name", label: "Name", req: true }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => a.name.localeCompare(b.name), title: (l) => l.name, sub: () => "" },
+};
+
+export function master(root, app) {
+  if (!master.tab) master.tab = "personnel";
+  const tabs = [...Object.entries(MASTER).map(([k, v]) => [k, v.label]), ["cats", "Categories"]];
+  root.append(h("div", { class: "seg wrap", style: "margin:8px 0" }, tabs.map(([k, l]) => h("button", { class: master.tab === k ? "on" : "", onclick: () => { master.tab = k; app.refresh(); } }, l))));
+  const ed = M.canEdit("MD");
+  if (master.tab === "cats") {
+    root.append(card(null, h("div", { class: "muted" }, "Laytime categories (spec v1.0). Count factors change per event by reviewers, per nomination for can test, and automatically for crane breakdown.")));
+    root.append(h("div", { class: "list" }, M.categories().map((c) => h("div", { class: "item" },
+      h("div", { class: "row1" }, h("span", { class: "t" }, c.name), chip(pct(c.default_factor), c.default_factor === 0 ? "f0" : c.default_factor < 1 ? "fp" : "")),
+      h("div", { class: "muted" }, `${c.code}${c.is_deduction ? " · deduction" : ""}`)))));
+    return;
+  }
+  const spec = MASTER[master.tab];
+  if (master.tab === "personnel" && ed) {
+    const inp = h("input", { type: "file", accept: ".csv,.xlsx", style: "display:none", onchange: () => importPersonnel(app, inp.files[0]) });
+    root.append(card(null, h("div", { class: "muted" }, "Stevedores and SMD staff for shift attendance (no app sign-in). Import columns: Name, Position, Group (Stevedore / SMD staff), Employer."),
+      h("button", { class: "btn small", style: "margin-top:8px", onclick: () => inp.click() }, "Import from Excel / CSV"), inp));
+  }
+  const rows = S.live(master.tab).sort(spec.sort);
+  root.append(h("div", { class: "list" }, rows.length ? rows.map((r) => h("div", { class: "item tap", onclick: () => editMaster(app, master.tab, r) },
+    h("div", { class: "row1" }, h("span", { class: "t" }, spec.title(r)), r.active === false ? chip("inactive", "f0") : null),
+    spec.sub(r) ? h("div", { class: "muted" }, spec.sub(r)) : null)) : h("div", { class: "empty" }, "None yet.")));
+  if (ed) root.append(h("button", { class: "fab", "aria-label": "Add", onclick: () => editMaster(app, master.tab, null) }, "+"));
+}
+
+async function editMaster(app, table, row) {
+  const spec = MASTER[table];
+  const ed = M.canEdit("MD") && (!row || M.canChange(row));
+  const res = await formSheet(row ? spec.title(row) : `New – ${spec.label}`, spec.fields, row || {}, {
+    readOnly: !ed, extra: ed && row ? [{ label: "Delete", kind: "danger", value: "del" }] : [],
+    validate: spec.validate ? (x) => spec.validate(x, row) : null,
+  });
+  if (!res) return;
+  if (res.action === "del") {
+    if (await confirm("Delete", `Delete ${spec.title(row)}? Past records keep it.`, "Delete", "danger")) { await M.softDelete(table, row); toast("Deleted"); app.refresh(true); }
+    return;
+  }
+  if (res.action !== "ok") return;
+  if (row) await M.save(table, res.values, row); else await M.save(table, res.values);
+  toast("Saved", "good");
+  app.refresh(true);
+}
+
+async function readTable(file) {
+  if (/\.csv$/i.test(file.name)) {
+    const text = (await file.text()).replace(/^﻿/, "");
+    const rows = [];
+    let row = [], cell = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === ",") { row.push(cell); cell = ""; }
+      else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+      else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+  const ExcelJS = await loadExcelLib();
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await file.arrayBuffer());
+  const ws = wb.worksheets[0];
+  const rows = [];
+  ws.eachRow({ includeEmpty: false }, (r) => {
+    const out = [];
+    for (let c = 1; c <= r.cellCount; c++) { const v = r.getCell(c).value; out.push(v == null ? "" : typeof v === "object" ? (v.text ?? v.result ?? String(v)) : String(v)); }
+    rows.push(out);
+  });
+  return rows;
+}
+
+async function importPersonnel(app, file) {
+  if (!file) return;
+  try {
+    const rows = await readTable(file);
+    if (!rows.length) return toast("The file is empty", "bad");
+    const head = rows[0].map((x) => String(x).trim().toLowerCase());
+    const col = (...names) => { const i = head.findIndex((x) => names.includes(x)); return i < 0 ? null : i; };
+    const iname = col("name", "full name"), ipos = col("position"), igrp = col("group"), iemp = col("employer", "contractor");
+    if (iname == null || ipos == null) return toast("The first row must have 'Name' and 'Position' columns.", "bad");
+    const have = new Set(S.all("personnel").map((p) => `${p.full_name.toLowerCase()}|${p.position.toLowerCase()}`));
+    let n = 0;
+    for (const r of rows.slice(1)) {
+      const name = String(r[iname] ?? "").trim(), pos = String(r[ipos] ?? "").trim();
+      if (!name || !pos || have.has(`${name.toLowerCase()}|${pos.toLowerCase()}`)) continue;
+      const g = String(igrp != null ? r[igrp] ?? "" : "").trim().toLowerCase();
+      await M.save("personnel", { full_name: name, position: pos, grp: g.includes("smd") || g.includes("staff") ? "smd_staff" : "stevedore",
+        employer: iemp != null ? (String(r[iemp] ?? "").trim() || null) : null, active: true });
+      have.add(`${name.toLowerCase()}|${pos.toLowerCase()}`);
+      n++;
+    }
+    toast(`${n} person(s) imported`, "good");
+    app.refresh(true);
+  } catch (e) {
+    toast(e.message || String(e), "bad");
+  }
+}
+
+// ================================================================ users & roles
+const LEVELS = [["", "—  no access"], ["R", "Review (read, return)"], ["E", "Encode (add / edit)"], ["A", "Approve & lock"]];
+export function users(root, app) {
+  if (!users.tab) users.tab = "users";
+  root.append(h("div", { class: "seg", style: "margin:8px 0" }, [["users", "Users"], ["roles", "Roles"]].map(([k, l]) =>
+    h("button", { class: users.tab === k ? "on" : "", onclick: () => { users.tab = k; app.refresh(); } }, l))));
+  const mg = M.canManage();
+  root.append(card(null, h("div", { class: "muted" }, users.tab === "users"
+    ? "Add people as they are hired; deactivate them when they leave (their records stay). Needs signal."
+    : "What each role may do per module. Add a role for head office or other departments, then give it to a user. Needs signal.")));
+  if (users.tab === "users") {
+    const us = S.all("app_user").sort((a, b) => (b.active - a.active) || a.full_name.localeCompare(b.full_name));
+    root.append(h("div", { class: "list" }, us.map((u) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => userSheet(app, u) : null },
+      h("div", { class: "row1" }, h("span", { class: "t" }, u.full_name), u.active ? chip(M.roleName(u.role)) : chip("inactive", "f0")),
+      h("div", { class: "muted" }, [u.position, u.email, u.must_change_password ? "must change password" : null].filter(Boolean).join(" · "))))));
+    if (mg) root.append(h("button", { class: "fab", "aria-label": "Add user", onclick: () => addUser(app) }, "+"));
+  } else {
+    const count = {};
+    for (const u of S.all("app_user").filter((x) => x.active)) count[u.role] = (count[u.role] || 0) + 1;
+    const short = { "": "–", R: "Review", E: "Encode", A: "Approve" };
+    root.append(h("div", { class: "list" }, M.roles().map((r) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => editRole(app, r) : null },
+      h("div", { class: "row1" }, h("span", { class: "t" }, r.name), r.active === false ? chip("inactive", "f0") : chip(`${count[r.code] || 0} user(s)`)),
+      h("div", { class: "muted" }, Object.keys(M.MODULES).map((m) => `${m} ${short[r.perms[m] || ""]}`).join(" · ")),
+      h("div", { class: "muted" }, [r.can_approve ? "approves" : null, r.can_manage ? "users & roles" : null, r.sees_audit ? "audit trail" : null].filter(Boolean).join(" · "))))));
+    if (mg) root.append(h("button", { class: "fab", "aria-label": "New role", onclick: () => editRole(app, null) }, "+"));
+  }
+}
+
+const roleOpts = () => M.roles().filter((r) => r.active !== false).map((r) => [r.code, r.name]);
+export function tempPassword() {
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz", D = "23456789";
+  const rnd = (n) => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+  let s = "";
+  for (let i = 0; i < 6; i++) s += A[rnd(A.length)];
+  for (let i = 0; i < 4; i++) s += D[rnd(D.length)];
+  return s;
+}
+async function callUsers(body) {
+  try { return await M.ctx.cloud.manageUsers(body); }
+  catch (e) { toast(e instanceof Offline ? "No signal – users can only be changed with signal" : e.message, "bad"); return null; }
+}
+async function afterUsers(app) { await app.syncNow(false); app.refresh(); }
+async function showPassword(email, pw) {
+  await sheet("Temporary password", h("div", {}, h("p", {}, `Sign-in: ${email}`), h("p", { class: "big", style: "font-family:monospace;letter-spacing:1px" }, pw),
+    h("p", { class: "muted" }, "Hand it over privately. The user chooses their own password at first sign-in. This password is not shown again."),
+    h("button", { class: "btn", onclick: () => navigator.clipboard?.writeText(pw).then(() => toast("Copied"), () => {}) }, "Copy")), [{ label: "Done", kind: "primary", value: 1 }]);
+}
+
+async function addUser(app) {
+  const res = await formSheet("Add user", [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position" },
+    { k: "role", label: "Role", type: "choice", req: true, opts: roleOpts }, { k: "email", label: "Email (sign-in)", req: true }], {},
+    { validate: (x) => (/^[^@\s]+@[^@\s]+$/.test(x.email || "") ? [] : ["Enter a valid email."]) });
+  if (!res || res.action !== "ok") return;
+  const pw = tempPassword();
+  const v = res.values;
+  if (!(await callUsers({ action: "create", email: v.email, full_name: v.full_name, position: v.position, role: v.role, temp_password: pw }))) return;
+  await showPassword(v.email, pw);
+  afterUsers(app);
+}
+
+async function userSheet(app, u) {
+  const a = await sheet(u.full_name, h("div", { class: "kvlist" }, kvRow("Role", M.roleName(u.role)), kvRow("Position", u.position || "–"),
+    kvRow("Email", u.email), kvRow("Active", u.active ? "Yes" : "No")), [{ label: "Reset password", value: "reset" },
+    { label: u.active ? "Deactivate" : "Reactivate", kind: u.active ? "danger" : "good", value: "toggle" }, { label: "Edit", kind: "primary", value: "edit" }]);
+  if (a === "edit") {
+    const res = await formSheet(`Edit ${u.full_name}`, [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position" },
+      { k: "role", label: "Role", type: "choice", req: true, opts: roleOpts }], u);
+    if (!res || res.action !== "ok") return;
+    if (await callUsers({ action: "update", id: u.id, full_name: res.values.full_name, position: res.values.position || "", role: res.values.role })) afterUsers(app);
+  }
+  if (a === "toggle") {
+    const verb = u.active ? "Deactivate" : "Reactivate";
+    if (u.id === M.ctx.user.id && u.active) return toast("You cannot deactivate your own account", "bad");
+    if (await confirm(verb, `${verb} ${u.full_name}?`, verb, u.active ? "danger" : "primary") && await callUsers({ action: "update", id: u.id, active: !u.active })) afterUsers(app);
+  }
+  if (a === "reset" && await confirm("Reset password", `Give ${u.full_name} a new temporary password?`, "Reset")) {
+    const pw = tempPassword();
+    if (await callUsers({ action: "reset_password", id: u.id, temp_password: pw })) { await showPassword(u.email, pw); afterUsers(app); }
+  }
+}
+
+function roleCode(name) {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "role";
+  const taken = new Set(S.all("app_role_def").map((r) => r.code));
+  let code = base, i = 2;
+  while (taken.has(code)) code = `${base}_${i++}`;
+  return code;
+}
+
+async function editRole(app, role) {
+  const fields = [{ k: "name", label: "Role name", req: true, ph: "e.g. General Manager, VP Operations" },
+    ...Object.entries(M.MODULES).map(([code, name]) => ({ k: `p_${code}`, label: `${code}  ${name}`, type: "choice", req: true, opts: LEVELS, dflt: "", section: "Access per module" })),
+    { k: "can_approve", label: "Can approve, lock and unlock records", type: "bool", dflt: false, section: "Rights" },
+    { k: "can_manage", label: "Can add users and roles", type: "bool", dflt: false, section: "Rights" },
+    { k: "sees_audit", label: "Can see the audit trail", type: "bool", dflt: false, section: "Rights" },
+    { k: "active", label: "Active (can be given to users)", type: "bool", dflt: true, section: "Rights" }];
+  const vals = role ? { name: role.name, can_approve: role.can_approve, can_manage: role.can_manage, sees_audit: role.sees_audit, active: role.active !== false,
+    ...Object.fromEntries(Object.keys(M.MODULES).map((m) => [`p_${m}`, role.perms[m] || ""])) } : {};
+  const res = await formSheet(role ? role.name : "New role", fields, vals, {
+    onBuild: (f) => {
+      if (role?.code === "admin") { f.inputs.can_manage.disabled = true; f.inputs.active.disabled = true; }
+      const quick = h("div", { class: "inrow", style: "margin:6px 0" }, [["All: view only", "R"], ["All: approve", "A"], ["Clear", ""]].map(([t, lvl]) =>
+        h("button", { class: "btn small", type: "button", onclick: () => { for (const m of Object.keys(M.MODULES)) f.inputs[`p_${m}`].value = lvl; } }, t)));
+      f.inputs[`p_${Object.keys(M.MODULES)[0]}`].closest(".field").before(quick);
+    },
+    validate: (x) => (!role && S.all("app_role_def").some((r) => r.name.toLowerCase() === x.name.toLowerCase()) ? ["A role with this name already exists."] : []),
+  });
+  if (!res || res.action !== "ok") return;
+  const x = res.values;
+  const perms = Object.fromEntries(Object.keys(M.MODULES).map((m) => [m, x[`p_${m}`]]).filter(([, l]) => l));
+  let canApprove = x.can_approve;
+  if (Object.values(perms).includes("A")) canApprove = true;          // approving in a module needs the approve right
+  const row = { code: role ? role.code : roleCode(x.name), name: x.name, perms, can_approve: canApprove,
+    can_manage: role?.code === "admin" ? true : x.can_manage, sees_audit: x.sees_audit, active: role?.code === "admin" ? true : x.active,
+    sort_order: role ? role.sort_order : 80, built_in: role ? !!role.built_in : false, updated_by: M.ctx.user.id };
+  if (role && role.code === M.ctx.user.role && !row.can_manage) return toast("You cannot remove the user-management right from your own role.", "bad");
+  try {
+    await M.ctx.cloud.upsert("app_role_def", [row], "code");
+  } catch (e) {
+    return toast(e instanceof Offline ? "No signal – roles can only be changed with signal" : `The server refused the change: ${e.message}`, "bad");
+  }
+  await S.put("app_role_def", [row]);
+  toast("Role saved", "good");
+  app.refresh();
+}
+
+// ================================================================ audit trail
+export async function audit(root, app) {
+  const q = h("input", { placeholder: "Filter: table, action, person, text…", value: audit.q || "" });
+  root.append(card(null, h("div", { class: "muted" }, "Changes from every laptop and phone (newest first, last 300). Needs signal; without signal only this phone's own changes show."), q));
+  const box = h("div", { class: "list" }, h("div", { class: "empty" }, "Loading…"));
+  root.append(box);
+  let rows, online = true;
+  try { rows = await M.ctx.cloud.select("audit_log", { select: "*", order: "changed_at.desc", limit: "300" }); }
+  catch (e) { online = false; rows = (await S.list("audit")).sort((a, b) => ms(b.changed_at) - ms(a.changed_at)).slice(0, 300); }
+  const paint = () => {
+    const f = q.value.trim().toLowerCase();
+    audit.q = q.value;
+    const show = rows.filter((r) => !f || `${r.table_name} ${r.action} ${M.userName(r.changed_by)} ${r.device_id} ${r.new_values}`.toLowerCase().includes(f));
+    box.replaceChildren(...(show.length ? show.map((r) => h("div", { class: "item" },
+      h("div", { class: "row1" }, h("span", { class: "t" }, `${r.table_name.replace(/_/g, " ")} · ${r.action}`), h("span", { class: "when" }, fmt(r.changed_at))),
+      h("div", { class: "muted" }, `${M.userName(r.changed_by) || "?"} · ${r.device_id || "server"}`),
+      r.new_values ? h("div", { class: "mono" }, String(r.new_values).slice(0, 220)) : null)) : [h("div", { class: "empty" }, online ? "No changes found." : "No signal – no changes on this phone.")]));
+  };
+  q.oninput = paint;
+  paint();
+}

@@ -28,7 +28,13 @@ export const roleName = (code) => roleDef(code)?.name || code || "";
 export const perm = (module, role = ctx.user?.role) => { const r = roleDef(role); return r && r.active !== false ? (r.perms[module] || "") : ""; };
 export const canEdit = (module) => ["E", "A"].includes(perm(module));
 export const canSee = (module) => ["R", "E", "A"].includes(perm(module));
-export const isApprover = () => { const r = roleDef(ctx.user?.role); return !!(r && r.active !== false && r.can_approve); };
+export const canReview = (module) => ["R", "A"].includes(perm(module));
+const flag = (k) => { const r = roleDef(ctx.user?.role); return !!(r && r.active !== false && r[k]); };
+export const isApprover = () => flag("can_approve");
+export const canManage = () => flag("can_manage");
+export const seesAudit = () => flag("sees_audit");
+export const roles = () => S.all("app_role_def").map((r) => roleDef(r.code)).sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name));
+export { roleDef };
 
 // --------------------------------------------------------------- writing
 const SYNC_COLS = ["id", "site_id", "status", "row_version", "created_at", "created_by", "updated_at", "updated_by",
@@ -50,6 +56,21 @@ const DEFAULTS = {
     cargo_this_shift_wmt: null, cargo_to_date_wmt: null, lct_status: null, delays_summary: null, weather_sea: null,
     equipment_issues: null, safety_environment: null, pending_instructions: "", attendance_summary: null,
     acknowledged_by: null, acknowledged_at: null },
+  vessel: { imo_no: "", name: "", vessel_type: null, flag: null, year_built: null, class_society: null, dwt_mt: null,
+    summer_draft_m: null, tpc_mt: null, grt: null, nrt: null, loa_m: null, lbp_m: null, beam_m: null, depth_moulded_m: null,
+    holds: null, hatches: null, cranes_no: null, crane_swl_t: null, grabs_no: null, grab_cbm: null, grab_type: null, gear_notes: null },
+  nomination: { shipment_no: "", season: null, vessel_id: null, voyage_no: null, buyer: null, nomination_date: null,
+    state: "nominated", eta: null, max_intake_mt: null, stowage_plan_wmt: null, bl_qty_wmt: null, cp_load_rate_wmt_day: null,
+    dem_rate_usd_day: null, despatch_pct: 0.5, can_test_factor: 0.25, grace_hours: 12, laytime_start_override: null,
+    laytime_start_override_reason: null, laytime_end_override: null, migrated: false, approved_by: null, approved_at: null },
+  nomination_eta: { nomination_id: null, eta: null, received_at: null, source: null },
+  draft_survey_report: { nomination_id: null, report_no: null, survey_as_of: null, loaded_today_wmt: 0, truckloads_today: null,
+    weather: null, sea_condition: null, etc_remarks: null },
+  personnel: { full_name: "", position: "", grp: "stevedore", employer: null, active: true },
+  anchorage_point: { point_no: null, name: null, lat_deg: null, lon_deg: null, depth_m: null, distance_nm: null, remarks: null, active: true },
+  craft: { name: "", craft_type: "lct", owner: null, capacity_mt: null, idx_loading_h: null, idx_travel_out_h: null,
+    idx_unloading_h: null, idx_travel_back_h: null, active: true },
+  loading_point: { name: "", active: true },
 };
 
 /** create (no id) or update a row: stamps it, queues it for upload and writes the audit trail */
@@ -327,5 +348,107 @@ export function unitStatus(records) {
   const sts = records.filter(([, r]) => r).map(([, r]) => r.status || "draft");
   return sts.length ? order[Math.min(...sts.map((s) => order.indexOf(s)))] : "draft";
 }
+
+// ------------------------------------------------------------ M0 nominations
+export const STATES = ["nominated", "accepted", "arrived", "loading", "completed", "sailed", "cancelled"];
+export const VESSEL_FIELDS = ["imo_no", "name", "vessel_type", "flag", "year_built", "class_society", "dwt_mt", "summer_draft_m",
+  "tpc_mt", "grt", "nrt", "loa_m", "lbp_m", "beam_m", "depth_moulded_m", "holds", "hatches", "cranes_no", "crane_swl_t",
+  "grabs_no", "grab_cbm", "grab_type", "gear_notes"];
+
+export function imoValid(imo) {
+  if (!imo || !/^\d{7}$/.test(imo)) return false;
+  let s = 0;
+  for (let i = 0; i < 6; i++) s += Number(imo[i]) * (7 - i);
+  return s % 10 === Number(imo[6]);
+}
+export const vesselByImo = (imo) => S.live("vessel").find((v) => v.imo_no === imo) || null;
+
+/** new or edited nomination: vessel particulars (by IMO), nomination, ETA history — like the desktop */
+export async function saveNomination(nom, vals) {
+  let v = vesselByImo(vals.imo_no);
+  const cur = nom ? vesselOf(nom) : null;
+  if (!v && cur && !imoValid(cur.imo_no)) v = cur;          // migrated vessel with a placeholder IMO: record the real one
+  const vf = {};
+  for (const k of VESSEL_FIELDS) if (vals[k] != null || k === "name") vf[k] = vals[k] ?? null;
+  if (!v) v = await save("vessel", vf);
+  else if (VESSEL_FIELDS.some((k) => k in vf && (vf[k] ?? null) !== (v[k] ?? null))) v = await save("vessel", vf, v);
+  const nf = {};
+  for (const [k, x] of Object.entries(vals)) if (!VESSEL_FIELDS.includes(k)) nf[k] = x;
+  nf.vessel_id = v.id;
+  nf.despatch_pct = DESPATCH_PCT;
+  const oldEta = nom ? nom.eta : null;
+  const n = nom ? await save("nomination", nf, nom) : await save("nomination", nf);
+  if (vals.eta && ms(vals.eta) !== ms(oldEta)) {
+    await save("nomination_eta", { nomination_id: n.id, eta: vals.eta, received_at: nowIso(), source: "M0 entry" });
+  }
+  return n;
+}
+
+export const etaHistory = (nomId) => S.live("nomination_eta").filter((e) => e.nomination_id === nomId)
+  .sort((a, b) => ms(b.received_at) - ms(a.received_at));
+
+/** past completed shipments of a vessel (desktop: services.vessel_assessment) */
+export function vesselAssessment(vesselId) {
+  const out = [];
+  for (const n of S.live("nomination").filter((x) => x.vessel_id === vesselId).sort((a, b) => a.season - b.season)) {
+    const [, end] = laytimeWindow(n, eventsFor(n.id));
+    if (end == null) continue;
+    const r = laytimeFor(n);
+    const ded = {};
+    for (const [k, v] of Object.entries(r.hoursByCategory)) if (["rain", "swell", "rain_swell", "shift_charterer", "holds_inspection"].includes(k)) ded[k] = v;
+    out.push({ shipment_no: n.shipment_no, season: n.season, cargo: cargoQty(n), allowed: r.allowedDays, used: r.usedDays,
+      saved: r.savedDays, lost: r.lostDays, despatch: r.despatchUsd, demurrage: r.demurrageUsd,
+      rate_achieved: r.usedDays ? cargoQty(n) / r.usedDays : null, cp_rate: n.cp_load_rate_wmt_day, deduction_h: ded,
+      crane_breakdown_h: r.hoursByCategory.crane_breakdown || 0 });
+  }
+  return out;
+}
+
+// ------------------------------------------------------ M2 daily update
+export const REPORT_CUTOFF_H = 8;
+export const nextReportNo = (nomId) => { const r = reportsFor(nomId); return r.length ? r[r.length - 1].report_no + 1 : 1; };
+
+export function truckloadsBetween(nomId, t0, t1) {
+  let total = 0;
+  for (const t of S.live("lct_trip").filter((x) => x.nomination_id === nomId)) {
+    const ref = ms(t.cast_off || t.alongside_mv);
+    if (ref != null && t0 <= ref && ref < t1) total += tlTotal(t);
+  }
+  return total;
+}
+
+/** all figures of the 'Laytime Update' report (desktop: services.daily_update); times in ms */
+export function dailyUpdate(nom, rep) {
+  const reps = reportsFor(nom.id);
+  const prev = reps.filter((r) => r.report_no < rep.report_no);
+  const previous = prev.reduce((s, r) => s + (r.loaded_today_wmt || 0), 0);
+  const toDate = previous + (rep.loaded_today_wmt || 0);
+  const plan = cargoQty(nom) || 0;
+  const events = eventsFor(nom.id);
+  const asOf = ms(rep.survey_as_of);
+  const arrival = milestoneTime(events, "arrival_pilot_station") ?? (events.length ? ms(events[0].event_time) : null);
+  const res = laytimeFor(nom, asOf);
+  const covStart = prev.length ? ms(prev[prev.length - 1].survey_as_of) : (res.laytimeStart ?? asOf - 864e5);
+  const [usedToday, catsToday] = L.usedBetween(res, covStart, asOf);
+  const runDays = arrival != null ? (asOf - arrival) / 864e5 : 0;
+  const remaining = res.remainingDays;
+  const balance = plan - toDate;
+  const tlToday = rep.truckloads_today != null ? rep.truckloads_today : truckloadsBetween(nom.id, covStart, asOf);
+  const tlToDate = prev.reduce((s, r) => s + (r.truckloads_today || 0), 0) + (tlToday || 0);
+  return { report_no: rep.report_no, as_of: asOf, coverage_start: covStart, coverage_end: asOf, vessel: vesselOf(nom)?.name || "",
+    shipment_no: nom.shipment_no, voyage_no: nom.voyage_no, stowage_plan: plan, laytime_allowed: res.allowedDays, arrival,
+    commenced_loading: milestoneTime(events, "commenced_loading"), laytime_start: res.laytimeStart,
+    loaded_today: rep.loaded_today_wmt, previous_loaded: previous, loaded_to_date: toDate, balance,
+    pct_loaded: plan ? toDate / plan : 0, running_days: runDays, avg_per_day: runDays > 0 ? toDate / runDays : 0,
+    time_used_today_h: usedToday * 24, hours_by_category_today: catsToday, time_used_to_date: res.usedDays,
+    time_remaining: remaining, target_per_day: remaining > 0 ? balance / remaining : null, truckloads_today: tlToday,
+    truckloads_to_date: tlToDate, truck_factor: tlToday ? rep.loaded_today_wmt / tlToday : null,
+    on_demurrage: res.expiryTime != null, expiry_time: res.expiryTime, result: res };
+}
+
+// ---------------------------------------------------------- labels
+export const shiftLabel = (ws) => { const [y, m, d] = ws.shift_date.split("-"); return `${d}-${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(m) - 1]}-${y} ${ws.shift === "day" ? "Day 0700-1900" : "Night 1900-0700"}`; };
+export const nomShort = (n) => `${n.shipment_no} – ${vesselOf(n)?.name || ""}`;
+export const userName = (id) => S.get("app_user", id)?.full_name || "";
 
 export { iso, ms };

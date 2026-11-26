@@ -2,20 +2,36 @@
 import * as S from "./store.js";
 import * as M from "./model.js";
 import * as V from "./views.js";
+import * as V2 from "./views2.js";
 import * as Sync from "./sync.js";
 import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser, forgetOffline } from "./cloud.js";
 import { h, sheet, toast, confirm, field } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const ROUTES = {
   home: ["Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
-  issues: ["Sync issues", V.issues],
+  issues: ["Sync issues", V.issues], noms: ["Nominations", V2.noms], survey: ["Draft survey", V2.survey],
+  reports: ["Reports", V2.reports], master: ["Master data", V2.master], users: ["Users & roles", V2.users], audit: ["Audit trail", V2.audit],
 };
-const NAV = [["home", "Home", "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"], ["sof", "SOF", "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7"],
-  ["lct", "LCT", "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5"], ["shift", "Shift", "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6"],
-  ["more", "More", "M4 6h16M4 12h16M4 18h16"]];
+const ICONS = { home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+  lct: "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5", shift: "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6",
+  survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
+  approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
+const LABEL = { sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
+const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: ["LCT / barge trips (M3)", "Trip tickets and cycle times"],
+  shift: ["Shift attendance & turnover (M9/M10)", "Per shift"], survey: ["Draft survey / daily update (M2)", "Daily reports and laytime update"],
+  noms: ["Nominations (M0)", "Vessels, ETA, cargo and commercial terms"] };
+/** bottom bar per role: Home, three most-used screens of this role, More */
+function navRoutes() {
+  const mods = [["sof", ["M1"]], ["lct", ["M3"]], ["survey", ["M2"]], ["shift", ["M9", "M10"]], ["noms", ["M0"]]];
+  const cand = M.isApprover() ? ["approvals"] : [];
+  for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
+  for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
+  cand.push("reports");
+  return ["home", ...cand.slice(0, 3), "more"];
+}
 
 const app = {
   version: VERSION,
@@ -32,6 +48,13 @@ const app = {
     render();
   },
   changePassword, signOut,
+  extraNav() {
+    const inNav = navRoutes();
+    const out = [];
+    for (const [r, ok] of [["noms", M.canSee("M0")], ["sof", M.canSee("M1")], ["survey", M.canSee("M2")], ["lct", M.canSee("M3")],
+      ["shift", M.canSee("M9") || M.canSee("M10")]]) if (ok && !inNav.includes(r)) out.push([r, ...MORE_TITLE[r]]);
+    return out;
+  },
 };
 
 // ------------------------------------------------------------------ boot
@@ -58,6 +81,7 @@ function start(user) {
   if (!ROUTES[app.route]) app.route = "home";
   document.body.innerHTML = "";
   document.body.append(h("header", { class: "top", id: "top" }), h("div", { class: "picker", id: "picker" }), h("main", { id: "main" }), nav());
+  navKey = navRoutes().join();
   render();
   doSync(false);
   setInterval(() => doSync(false), 3 * 60 * 1000);
@@ -182,9 +206,12 @@ async function doSync(loud) {
 }
 
 // ------------------------------------------------------------------ rendering
+let navKey = "";
 function nav() {
   const NS = "http://www.w3.org/2000/svg";
-  return h("nav", { class: "nav", id: "nav" }, NAV.map(([r, label, d]) => {
+  return h("nav", { class: "nav", id: "nav" }, navRoutes().map((r) => {
+    const label = r === "home" ? "Home" : r === "more" ? "More" : LABEL[r];
+    const d = ICONS[r];
     const s = document.createElementNS(NS, "svg");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
     s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
@@ -208,7 +235,7 @@ async function paintTop(state) {
 function paintPicker() {
   const box = document.getElementById("picker");
   box.innerHTML = "";
-  if (!["home", "sof", "lct", "anchorage", "shift"].includes(app.route)) return;
+  if (!["home", "sof", "lct", "anchorage", "shift", "survey"].includes(app.route)) return;
   const noms = M.nominations();
   const s = h("select", { "aria-label": "Shipment", onchange: () => app.pick(s.value || null) },
     h("option", { value: "" }, "— choose shipment —"),
@@ -227,8 +254,10 @@ async function render() {
       const n = M.nominations().find((x) => x.state === "loading") || M.nominations()[0];
       if (n) app.nomId = n.id;
     }
+    if (navRoutes().join() !== navKey) { navKey = navRoutes().join(); document.getElementById("nav").replaceWith(nav()); }   // role changed
+    const inNav = navRoutes();
     for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.r === app.route ||
-      (b.dataset.r === "more" && ["anchorage", "approvals", "issues"].includes(app.route)));
+      (b.dataset.r === "more" && !inNav.includes(app.route)));
     await paintTop();
     paintPicker();
     const main = document.getElementById("main");
