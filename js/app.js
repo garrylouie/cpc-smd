@@ -1,0 +1,249 @@
+// CPC_SMD Mobile — app shell: sign-in (online or offline), shipment picker, bottom navigation, auto sync.
+import * as S from "./store.js";
+import * as M from "./model.js";
+import * as V from "./views.js";
+import * as Sync from "./sync.js";
+import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser, forgetOffline } from "./cloud.js";
+import { h, sheet, toast, confirm, field } from "./ui.js";
+import { fmt } from "./util.js";
+
+const VERSION = "1.0.0";
+const ROUTES = {
+  home: ["Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
+  more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
+  issues: ["Sync issues", V.issues],
+};
+const NAV = [["home", "Home", "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"], ["sof", "SOF", "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7"],
+  ["lct", "LCT", "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5"], ["shift", "Shift", "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6"],
+  ["more", "More", "M4 6h16M4 12h16M4 18h16"]];
+
+const app = {
+  version: VERSION,
+  nomId: localStorage.getItem("cpc_smd_nom") || null,
+  route: "home",
+  nom() { return this.nomId ? S.get("nomination", this.nomId) : null; },
+  pick(id) { this.nomId = id; localStorage.setItem("cpc_smd_nom", id || ""); render(); },
+  go(r) { location.hash = r; },
+  refresh(changed = false) { render(); if (changed) scheduleSync(); },
+  syncNow: (loud) => doSync(loud),
+  toggleTheme() {
+    const light = document.documentElement.classList.toggle("light");
+    localStorage.setItem("cpc_smd_theme", light ? "light" : "dark");
+    render();
+  },
+  changePassword, signOut,
+};
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  if (localStorage.getItem("cpc_smd_theme") === "light") document.documentElement.classList.add("light");
+  M.ctx.device = localStorage.getItem("cpc_smd_device") || `phone-${Math.random().toString(36).slice(2, 10)}`;
+  localStorage.setItem("cpc_smd_device", M.ctx.device);
+  M.ctx.cloud = new Cloud();
+  await S.open();
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js").catch(() => {});
+  window.addEventListener("online", () => { M.ctx.online = true; doSync(false); paintTop(); });
+  window.addEventListener("offline", () => { M.ctx.online = false; paintTop(); });
+  window.addEventListener("hashchange", () => { app.route = (location.hash || "#home").slice(1); render(); });
+  const off = offlineUser();
+  const me = off && S.get("app_user", off.user_id);
+  if (M.ctx.cloud.session && me && me.active) return start(me);
+  loginScreen();
+}
+
+function start(user) {
+  M.ctx.user = user;
+  M.ctx.site_id = user.site_id;
+  app.route = (location.hash || "#home").slice(1);
+  if (!ROUTES[app.route]) app.route = "home";
+  document.body.innerHTML = "";
+  document.body.append(h("header", { class: "top", id: "top" }), h("div", { class: "picker", id: "picker" }), h("main", { id: "main" }), nav());
+  render();
+  doSync(false);
+  setInterval(() => doSync(false), 3 * 60 * 1000);
+}
+
+// ------------------------------------------------------------------ sign-in
+function loginScreen(msg = "") {
+  const email = h("input", { type: "email", autocomplete: "username", placeholder: "name@company.com", value: offlineUser()?.email || "" });
+  const pw = h("input", { type: "password", autocomplete: "current-password", placeholder: "Password" });
+  const err = h("div", { class: "banner", style: msg ? "" : "display:none" }, msg);
+  const btn = h("button", { class: "btn primary", type: "submit" }, "Sign in");
+  const form = h("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    btn.disabled = true; btn.textContent = "Signing in…"; err.style.display = "none";
+    try { await signIn(email.value.trim(), pw.value); }
+    catch (x) { err.textContent = x.message; err.style.display = ""; }
+    finally { btn.disabled = false; btn.textContent = "Sign in"; }
+  } }, field("Email", email), field("Password", pw), err, btn);
+  document.body.innerHTML = "";
+  document.body.append(h("div", { class: "login" }, h("div", { class: "box" },
+    h("img", { src: "icons/icon-192.png", alt: "" }), h("h1", {}, "CPC_SMD"),
+    h("div", { class: "muted" }, "Shipping & Marine Department · CPC Dinagat"), form,
+    h("p", { class: "muted", style: "margin-top:18px" }, "Use the same email and password as the desktop app. After the first sign-in with signal, you can sign in here without signal."))));
+}
+
+async function signIn(email, password) {
+  if (!email || !password) throw new Error("Enter your email and password.");
+  let userId;
+  try {
+    const s = await M.ctx.cloud.signIn(email, password);
+    userId = s.user_id;
+    const prev = await S.getState("owner_user_id");
+    if (prev && prev !== userId) {
+      const pend = await S.count("outbox");
+      if (pend && !(await confirm("Another person's data", `This phone holds ${pend} unsent change(s) from another account. ` +
+        "Signing in removes them from this phone. Ask that person to sign in and sync first if they are needed.", "Remove and continue", "danger"))) {
+        M.ctx.cloud.forget(); throw new Error("Sign-in cancelled.");
+      }
+      await S.wipe(); forgetOffline();
+    }
+    await S.setState("owner_user_id", userId);
+    M.ctx.user = { id: userId };
+    toast("Downloading data…");
+    await Sync.pull({ pulled: 0 });
+    offlineCreds = null;
+  } catch (e) {
+    if (!(e instanceof Offline)) throw e;
+    userId = await offlineCheck(email, password);
+    if (!userId) throw new Error("No signal. Offline sign-in works only on a phone where you signed in before with signal.");
+    offlineCreds = { email, password };
+  }
+  const me = S.get("app_user", userId);
+  if (!me || !me.active) { M.ctx.cloud.forget(); throw new CloudError("Your account is not active. Ask the OM / RM.", 403); }
+  if (me.must_change_password) {
+    const ok = await changePassword(true);
+    if (!ok) { M.ctx.cloud.forget(); throw new Error("Choose your own password to continue."); }
+  }
+  await rememberOffline(email, password, me);
+  start(me);
+}
+
+async function changePassword(first = false) {
+  const p1 = h("input", { type: "password", autocomplete: "new-password" });
+  const p2 = h("input", { type: "password", autocomplete: "new-password" });
+  const v = await sheet(first ? "Choose your password" : "Change password", h("div", {},
+    h("p", { class: "muted" }, (first ? "You signed in with a temporary password. " : "") + "At least 10 characters, with letters and numbers."),
+    field("New password", p1), field("Repeat", p2)), [{ label: "Cancel", value: null }, { label: "Save", kind: "primary", value: "ok",
+      check: () => {
+        const ok = p1.value.length >= 10 && /[A-Za-z]/.test(p1.value) && /\d/.test(p1.value) && p1.value === p2.value;
+        if (!ok) toast(p1.value !== p2.value ? "The two entries differ" : "At least 10 characters with letters and numbers", "bad");
+        return ok;
+      } }]);
+  if (v !== "ok") return false;
+  try {
+    await M.ctx.cloud.changePassword(p1.value);
+    const off = offlineUser();
+    if (off && M.ctx.user?.email) await rememberOffline(M.ctx.user.email, p1.value, M.ctx.user);
+    toast("Password changed", "good");
+    return true;
+  } catch (e) {
+    toast(e instanceof Offline ? "No signal – try again with signal" : e.message, "bad");
+    return false;
+  }
+}
+
+async function signOut() {
+  const pend = await S.count("outbox");
+  if (!(await confirm("Sign out", pend ? `${pend} change(s) are not sent yet. They stay on this phone and are sent when you sign in again with signal.` :
+    "Sign out of CPC_SMD on this phone?", "Sign out"))) return;
+  M.ctx.cloud.forget();
+  M.ctx.user = null;
+  offlineCreds = null;
+  location.hash = "";
+  loginScreen();
+}
+
+// ------------------------------------------------------------------ sync
+let syncTimer = null;
+let offlineCreds = null;       // after a no-signal sign-in: kept in memory only, to reconnect when signal returns
+let lastRes = null;
+function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(() => doSync(false), 5000); }
+async function doSync(loud) {
+  if (!M.ctx.user) return;
+  if (!M.ctx.cloud.session && offlineCreds) {              // signed in without signal: connect now if we can
+    try { await M.ctx.cloud.signIn(offlineCreds.email, offlineCreds.password); offlineCreds = null; }
+    catch (e) {
+      if (!(e instanceof Offline)) { offlineCreds = null; toast("Sign out and sign in again to sync: " + e.message, "bad"); }
+      else if (loud) toast("No signal – changes are kept on this phone");
+      return paintTop();
+    }
+  }
+  paintTop("syncing");
+  const res = await Sync.syncNow();
+  lastRes = res;
+  if (loud) toast(res.offline ? "No signal – changes are kept on this phone" : res.error ? res.error :
+    `Synced: ${res.pushed} sent, ${res.pulled} received` + (res.refused.length ? `, ${res.refused.length} refused` : ""), res.error || res.refused.length ? "bad" : "good");
+  else if (res.refused.length) toast(`${res.refused.length} change(s) refused by the server – see More → Sync issues`, "bad");
+  const me = S.get("app_user", M.ctx.user.id);
+  if (me && !me.active) { toast("Your account was deactivated.", "bad"); M.ctx.cloud.forget(); return loginScreen("Your account was deactivated."); }
+  if (me) M.ctx.user = me;
+  if (res.pulled || res.pushed) render(); else paintTop();
+}
+
+// ------------------------------------------------------------------ rendering
+function nav() {
+  const NS = "http://www.w3.org/2000/svg";
+  return h("nav", { class: "nav", id: "nav" }, NAV.map(([r, label, d]) => {
+    const s = document.createElementNS(NS, "svg");
+    s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+    s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+    const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.append(p);
+    return h("button", { "data-r": r, onclick: () => app.go(r) }, s, label);
+  }));
+}
+
+async function paintTop(state) {
+  const top = document.getElementById("top");
+  if (!top) return;
+  const pend = await Sync.pendingCount();
+  const cls = state === "syncing" ? "pend" : !navigator.onLine ? "off" : lastRes?.error || lastRes?.refused?.length ? "err" : pend ? "pend" : "";
+  const label = state === "syncing" ? "Syncing…" : !navigator.onLine ? `Offline${pend ? " · " + pend : ""}` : pend ? `${pend} to send` : "Synced";
+  top.innerHTML = "";
+  top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
+    h("div", { class: "tt" }, h("h1", {}, ROUTES[app.route][0]), h("div", { class: "sub" }, app.nom() ? M.nomLabel(app.nom()) : "CPC_SMD")),
+    h("button", { class: "syncbtn", onclick: () => doSync(true) }, h("span", { class: `dot ${cls}` }), label));
+}
+
+function paintPicker() {
+  const box = document.getElementById("picker");
+  box.innerHTML = "";
+  if (!["home", "sof", "lct", "anchorage", "shift"].includes(app.route)) return;
+  const noms = M.nominations();
+  const s = h("select", { "aria-label": "Shipment", onchange: () => app.pick(s.value || null) },
+    h("option", { value: "" }, "— choose shipment —"),
+    noms.map((n) => h("option", { value: n.id }, M.nomLabel(n))));
+  s.value = app.nomId || "";
+  box.append(s);
+}
+
+let rendering = false;
+async function render() {
+  if (!M.ctx.user || !document.getElementById("main") || rendering) return;
+  rendering = true;
+  try {
+    if (app.nomId && !S.get("nomination", app.nomId)) app.nomId = null;
+    if (!app.nomId) {                        // default: the shipment loading now, else the latest
+      const n = M.nominations().find((x) => x.state === "loading") || M.nominations()[0];
+      if (n) app.nomId = n.id;
+    }
+    for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.r === app.route ||
+      (b.dataset.r === "more" && ["anchorage", "approvals", "issues"].includes(app.route)));
+    await paintTop();
+    paintPicker();
+    const main = document.getElementById("main");
+    const fresh = h("div", {});
+    await ROUTES[app.route][1](fresh, app);
+    main.replaceChildren(...fresh.childNodes);
+    for (const f of document.querySelectorAll("body > .fab")) f.remove();
+    for (const f of main.querySelectorAll(".fab")) document.body.append(f);
+  } catch (e) {
+    console.error(e);
+    document.getElementById("main").append(h("div", { class: "banner" }, `Something went wrong: ${e.message}`));
+  } finally {
+    rendering = false;
+  }
+}
+
+window.cpcApp = app;           // for tests
+boot();

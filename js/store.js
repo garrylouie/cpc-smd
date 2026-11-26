@@ -1,0 +1,104 @@
+// Offline store: every table lives in IndexedDB and in memory (a season is a few thousand rows).
+// Same tables and columns as the desktop app and the server.
+const DB_NAME = "cpc_smd";
+const DB_VERSION = 1;
+
+export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user"];
+export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel", "vessel", "work_shift", "nomination",
+  "nomination_eta", "draft_survey_report", "lct_trip", "vessel_position", "shift_attendance", "turnover_report",
+  "sof_event"];
+const KEY = { app_role_def: "code" };
+const EXTRA = ["outbox", "audit", "conflicts", "state"];
+
+let idb = null;
+export const mem = {};          // table -> Map(id -> row)
+
+function req(r) {
+  return new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+}
+
+export async function open(name = DB_NAME) {
+  idb = await new Promise((ok, no) => {
+    const r = indexedDB.open(name, DB_VERSION);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      for (const t of [...REFERENCE, ...SYNCED]) if (!d.objectStoreNames.contains(t)) d.createObjectStore(t, { keyPath: KEY[t] || "id" });
+      if (!d.objectStoreNames.contains("outbox")) d.createObjectStore("outbox", { keyPath: "seq", autoIncrement: true });
+      if (!d.objectStoreNames.contains("audit")) d.createObjectStore("audit", { keyPath: "local_id", autoIncrement: true });
+      if (!d.objectStoreNames.contains("conflicts")) d.createObjectStore("conflicts", { keyPath: "id", autoIncrement: true });
+      if (!d.objectStoreNames.contains("state")) d.createObjectStore("state", { keyPath: "k" });
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  for (const t of [...REFERENCE, ...SYNCED]) {
+    const rows = await req(idb.transaction(t).objectStore(t).getAll());
+    mem[t] = new Map(rows.map((r) => [r[KEY[t] || "id"], r]));
+  }
+}
+
+export const keyOf = (t) => KEY[t] || "id";
+export const all = (t) => [...(mem[t]?.values() || [])];
+export const live = (t) => all(t).filter((r) => !r.deleted_at);
+export const get = (t, id) => (id == null ? null : mem[t]?.get(id) || null);
+
+/** write rows into a table (memory + disk) */
+export async function put(t, rows) {
+  if (!rows.length) return;
+  const tx = idb.transaction(t, "readwrite");
+  const st = tx.objectStore(t);
+  for (const r of rows) { st.put(r); mem[t].set(r[keyOf(t)], r); }
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+}
+
+export async function remove(t, ids) {
+  const tx = idb.transaction(t, "readwrite");
+  for (const id of ids) { tx.objectStore(t).delete(id); mem[t]?.delete(id); }
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+}
+
+/** a row change plus its outbox entry and audit entry, in one transaction */
+export async function writeLocal(t, row, auditRow) {
+  const tx = idb.transaction([t, "outbox", "audit"], "readwrite");
+  tx.objectStore(t).put(row);
+  tx.objectStore("outbox").add({ table: t, row_id: row.id, payload: row });
+  if (auditRow) tx.objectStore("audit").add(auditRow);
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+  mem[t].set(row.id, row);
+}
+
+export async function list(store) {
+  return req(idb.transaction(store).objectStore(store).getAll());
+}
+export async function count(store) {
+  return req(idb.transaction(store).objectStore(store).count());
+}
+export async function del(store, keys) {
+  const tx = idb.transaction(store, "readwrite");
+  for (const k of keys) tx.objectStore(store).delete(k);
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+}
+export async function add(store, v) {
+  const tx = idb.transaction(store, "readwrite");
+  tx.objectStore(store).add(v);
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+}
+export async function getState(k, dflt = null) {
+  const r = await req(idb.transaction("state").objectStore("state").get(k));
+  return r ? r.v : dflt;
+}
+export async function setState(k, v) {
+  const tx = idb.transaction("state", "readwrite");
+  tx.objectStore("state").put({ k, v });
+  await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+}
+
+/** forget everything on this phone (used when a different person signs in) */
+export async function wipe() {
+  for (const t of [...REFERENCE, ...SYNCED, ...EXTRA]) {
+    const tx = idb.transaction(t, "readwrite");
+    tx.objectStore(t).clear();
+    await new Promise((ok) => { tx.oncomplete = ok; });
+    if (mem[t]) mem[t].clear();
+  }
+}

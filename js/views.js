@@ -1,0 +1,520 @@
+// Screens. Each view(root, app) renders into root; app = {nomId, nom(), go(route), refresh()}.
+import * as S from "./store.js";
+import * as M from "./model.js";
+import * as L from "./laytime.js";
+import { h, sheet, toast, confirm, ask, field, select, ring, bars, rows, card, chip, statusChip } from "./ui.js";
+import { currentShiftKey, dhm, fmt, fmtDate, fmtDay, fromInput, greeting, local, ms, n0, n2, n4, nowIso, pct, toInput,
+         monthName, dayName, iso } from "./util.js";
+import * as Sync from "./sync.js";
+
+const needNom = (root, app) => {
+  if (app.nom()) return false;
+  root.append(card(null, h("p", { class: "empty" }, "Choose a shipment at the top first.")));
+  return true;
+};
+const nowBtn = (inp) => h("button", { class: "btn small now", type: "button", onclick: () => { inp.value = toInput(Date.now()); } }, "Now");
+const dtInput = (v) => h("input", { type: "datetime-local", value: toInput(v || Date.now()) });
+
+// ================================================================ HOME (M7)
+export function home(root, app) {
+  const nom = app.nom();
+  const name = (M.ctx.user?.full_name || "").split(" ")[0];
+  const reps = nom ? M.reportsFor(nom.id) : [];
+  root.append(card(null, h("div", { class: "mid" }, `${greeting()}${name ? ", " + name : ""}`),
+    h("div", { class: "muted" }, nom ? `${M.nomLabel(nom)} · ${cap(nom.state)}` : "Choose a shipment at the top to see laytime, cargo and stoppages.")));
+  if (nom) {
+    const r = M.laytimeFor(nom);
+    const usedF = r.allowedDays ? r.usedDays / r.allowedDays : 0;
+    const bal = r.remainingDays;
+    const final = ["completed", "sailed"].includes(nom.state) || nom.migrated;
+    root.append(card("Laytime", h("div", { class: "ringrow" },
+      ring(usedF, pct(usedF), "of laytime used", usedF <= 1 ? "--accent" : "--warm", usedF <= 1 ? "--accent2" : "--bad"),
+      h("div", { class: "kv" }, kv("Time used", `${n4(r.usedDays)} d`), kv("Allowed", `${n4(r.allowedDays)} d`),
+        kv("Balance", h("span", { class: bal >= 0 ? "good" : "bad" }, `${bal >= 0 ? "+" : ""}${n4(bal)} d`))))));
+    root.append(card(final ? "Laytime result" : "Time to laytime expiry", h("div", { class: "ringrow" },
+      bal >= 0 ? ring(r.allowedDays ? bal / r.allowedDays : 0, dhm(bal).slice(0, 7), final ? "time saved" : "remaining", "--warm", "--amber")
+               : ring(1, dhm(-bal).slice(0, 7), "ON DEMURRAGE", "--bad", "--warm"),
+      h("div", { class: "kv" }, bal >= 0 ? kv(final ? "Despatch earned" : "Despatch so far", h("span", { class: "good" }, `USD ${n0(r.despatchUsd)}`))
+                                         : kv("Demurrage", h("span", { class: "bad" }, `USD ${n0(r.demurrageUsd)}`)),
+        kv("Laytime started", r.laytimeStart ? fmt(r.laytimeStart) : "–"),
+        r.expiryTime != null ? kv("Expired", fmt(r.expiryTime)) : null))));
+    const loaded = reps.reduce((s, x) => s + (x.loaded_today_wmt || 0), 0);
+    const plan = M.cargoQty(nom) || 0;
+    const runDays = reps.length && r.laytimeStart ? (ms(reps[reps.length - 1].survey_as_of) - r.laytimeStart) / 864e5 : 0;
+    const avg = runDays > 0 ? loaded / runDays : 0;
+    const need = bal > 0 && plan > loaded ? (plan - loaded) / bal : 0;
+    const cp = nom.cp_load_rate_wmt_day || 1;
+    root.append(card("Cargo loaded", h("div", { class: "big" }, n0(loaded)),
+      h("div", { class: "muted" }, `WMT of ${n0(plan)} ${nom.bl_qty_wmt ? "(BL)" : "(stowage plan)"}`), h("div", { style: "height:10px" }),
+      rows([{ label: "Loaded vs plan", frac: plan ? loaded / plan : 0, value: plan ? pct(loaded / plan) : "–", color: "accent" },
+            { label: "Average per day", frac: avg / cp / 1.5, value: n0(avg), color: "accent2" },
+            { label: "Needed per day", frac: need / cp / 1.5, value: need ? n0(need) : (loaded >= plan && plan ? "done" : "–"), color: "warm" }])));
+    const cats = Object.fromEntries(S.all("activity_category").map((c) => [c.code, c.name]));
+    const stops = Object.entries(r.hoursByCategory).map(([k, hrs]) => [cats[k] || k, hrs - (r.countedHoursByCategory[k] || 0)])
+      .filter(([, v]) => v > 0.01).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const mx = Math.max(1, ...stops.map((x) => x[1]));
+    const colors = ["bad", "warm", "amber", "accent2", "accent", "muted"];
+    root.append(card("Stoppages", rows(stops.map(([n, v], i) => ({ label: n, frac: v / mx, value: `${v.toFixed(1)} h`, color: colors[i] })), "No stoppages")));
+    root.append(card("Daily loading (WMT)", bars(reps.slice(-8).map((x) => ({ label: fmtDay(x.survey_as_of), value: x.loaded_today_wmt || 0 })))));
+  }
+  root.append(seasonCard(nom ? nom.season : local(Date.now()).y));
+  root.append(upcomingCard(app));
+}
+
+const kv = (k, v) => h("div", {}, h("span", {}, k), h("b", {}, v));
+const cap = (s) => (s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+function seasonCard(season) {
+  const noms = S.live("nomination").filter((n) => n.season === season).sort((a, b) => String(a.shipment_no).localeCompare(b.shipment_no));
+  const rowsData = [];
+  let done = 0, net = 0, qty = 0;
+  for (const n of noms) {
+    const [a, b] = M.laytimeWindow(n, M.eventsFor(n.id));
+    if (a == null) continue;
+    const r = M.laytimeFor(n);
+    rowsData.push({ no: n.shipment_no, a, b: b ?? Date.now(), rem: r.remainingDays, active: b == null });
+    if (b != null) { done++; net += r.despatchUsd - r.demurrageUsd; qty += M.cargoQty(n) || 0; }
+  }
+  const body = h("div", {});
+  body.append(h("div", { class: "ringrow" }, ring(noms.length ? done / noms.length : 0, `${done}/${noms.length}`, "completed", "--good", "--accent", 112),
+    h("div", { class: "kv" }, kv("Cargo loaded", `${n0(qty)} WMT`), kv("Net despatch", h("span", { class: net >= 0 ? "good" : "bad" }, `USD ${n0(net)}`)))));
+  if (rowsData.length) body.append(gantt(rowsData));
+  return card(`Season ${season}`, body);
+}
+
+function gantt(rs) {
+  const NS = "http://www.w3.org/2000/svg";
+  const mk = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const W = 340, lab = 40, top = 16, rh = 16;
+  const H = top + rs.length * rh + 6;
+  const m0 = local(Math.min(...rs.map((r) => r.a))), m1 = local(Math.max(...rs.map((r) => r.b)));
+  const t0 = Date.UTC(m0.y, m0.m, 1) - 8 * 3600e3;
+  let ey = m1.y, em = m1.m + 1;
+  if (em > 11) { em = 0; ey++; }
+  let t1 = Date.UTC(ey, em, 1) - 8 * 3600e3;
+  t1 = Math.max(t1, t0 + 90 * 864e5);
+  const X = (t) => lab + ((W - lab - 4) * (t - t0)) / (t1 - t0);
+  const s = mk("svg", { viewBox: `0 0 ${W} ${H}`, class: "gantt" });
+  for (let y = m0.y, m = m0.m, k = 0; ; k++) {
+    const a = Date.UTC(y, m, 1) - 8 * 3600e3;
+    if (a >= t1) break;
+    let ny = y, nm = m + 1; if (nm > 11) { nm = 0; ny++; }
+    const b = Date.UTC(ny, nm, 1) - 8 * 3600e3;
+    if (k % 2 === 0) s.append(mk("rect", { x: X(a), y: top - 2, width: X(Math.min(b, t1)) - X(a), height: H - top, fill: "var(--track)", opacity: .5 }));
+    const tx = mk("text", { x: (X(a) + X(Math.min(b, t1))) / 2, y: 10, "text-anchor": "middle" });
+    tx.textContent = monthName(m);
+    s.append(tx);
+    y = ny; m = nm;
+  }
+  rs.forEach((r, i) => {
+    const y = top + i * rh;
+    const t = mk("text", { x: 0, y: y + 11, class: "gl" }); t.textContent = r.no; s.append(t);
+    s.append(mk("rect", { x: X(r.a), y: y + 3, width: Math.max(X(r.b) - X(r.a), 3), height: rh - 6, rx: 4,
+      fill: r.active ? "var(--warm)" : r.rem >= 0 ? "var(--accent)" : "var(--bad)" }));
+  });
+  const now = Date.now();
+  if (now > t0 && now < t1) s.append(mk("line", { x1: X(now), x2: X(now), y1: top - 4, y2: H, stroke: "var(--warm)", "stroke-dasharray": "3 3" }));
+  return s;
+}
+
+function upcomingCard(app) {
+  const noms = S.live("nomination").filter((n) => ["nominated", "accepted", "arrived"].includes(n.state))
+    .sort((a, b) => (ms(a.eta) || 9e15) - (ms(b.eta) || 9e15)).slice(0, 4);
+  return card("Upcoming vessels", noms.length ? h("div", { class: "list" }, noms.map((n) => h("div", { class: "item tap", onclick: () => app.pick(n.id) },
+    h("div", { class: "row1" }, h("span", { class: "t" }, `${n.shipment_no} – ${M.vesselOf(n)?.name || ""}`), chip(cap(n.state))),
+    h("div", { class: "muted" }, `${n.eta ? "ETA " + fmt(n.eta) + " · " : ""}${n0(M.cargoQty(n))} WMT`)))) : h("div", { class: "empty" }, "No vessels nominated ahead"));
+}
+
+// ================================================================ M1 SOF
+export function sof(root, app) {
+  if (needNom(root, app)) return;
+  const nom = app.nom();
+  const r = M.laytimeFor(nom);
+  root.append(card(null, h("div", { class: "grid2" },
+    h("div", {}, h("div", { class: "muted" }, `Laytime used (of ${n4(r.allowedDays)} d)`), h("div", { class: "mid" }, `${n4(r.usedDays)} d`)),
+    h("div", {}, h("div", { class: "muted" }, r.remainingDays >= 0 ? "Remaining" : "On demurrage"),
+      h("div", { class: `mid ${r.remainingDays >= 0 ? "good" : "bad"}` }, dhm(Math.abs(r.remainingDays)))))));
+  const evs = M.eventsFor(nom.id).slice().reverse();
+  const list = h("div", { class: "list" });
+  let day = null;
+  for (const e of evs) {
+    const d = fmtDate(e.event_time);
+    if (d !== day) { list.append(h("div", { class: "daygroup" }, d)); day = d; }
+    const c = M.catById(e.category_id);
+    list.append(h("div", { class: "item tap", onclick: () => eventSheet(app, nom, e) },
+      h("div", { class: "row1" }, h("span", { class: "t" }, e.description), h("span", { class: "when" }, fmt(e.event_time, false))),
+      h("div", {}, chip(c?.name || "?"), " ", chip(pct(e.factor), e.factor === 0 ? "f0" : e.factor < 1 ? "fp" : ""),
+        e.milestone ? [" ", chip(M.MILESTONES[e.milestone] || e.milestone, "ms")] : null, " ", statusChip(e.status))));
+  }
+  if (!evs.length) list.append(h("div", { class: "empty" }, "No events yet."));
+  root.append(list);
+  if (M.canEdit("M1") && nom.status !== "locked") root.append(h("button", { class: "fab", "aria-label": "New event", onclick: () => eventSheet(app, nom) }, "+"));
+}
+
+async function eventSheet(app, nom, e = null) {
+  const editable = M.canEdit("M1") && (!e || M.canChange(e));
+  const cats = M.categories();
+  const tIn = dtInput(e ? e.event_time : null);
+  const cat = select(cats.map((c) => [c.id, c.name]), e ? e.category_id : (M.category("loading")?.id));
+  const desc = h("input", { value: e ? e.description : "", placeholder: "e.g. Commenced loading H1/H3" });
+  const mile = select([["", "—"], ...Object.entries(M.MILESTONES)], e?.milestone || "");
+  const down = h("input", { type: "number", min: 0, max: 8, value: e?.cranes_down ?? 1, inputmode: "numeric" });
+  const downIds = h("input", { value: e?.cranes_down_ids || "", placeholder: "e.g. crane 2" });
+  const holds = h("input", { value: e?.holds_cranes || "", placeholder: "e.g. H1, H3 / C1, C3" });
+  const gangs = h("input", { type: "number", min: 0, value: e?.gangs ?? "", inputmode: "numeric" });
+  const factor = h("input", { type: "number", min: 0, max: 100, step: 5, inputmode: "decimal" });
+  const factorInfo = h("small", {});
+  const craneBox = h("div", {}, field("Cranes down", down), field("Which cranes", downIds));
+  const auto = () => M.resolveFactor(nom, M.catById(cat.value), Number(down.value || 0));
+  const upd = () => {
+    const c = M.catById(cat.value);
+    craneBox.style.display = c?.code === "crane_breakdown" ? "" : "none";
+    const a = auto();
+    if (!M.isApprover() || !factor.dataset.touched) factor.value = Math.round(a * 1000) / 10;
+    factor.disabled = !M.isApprover() && c?.code !== "other_stoppage";
+    factorInfo.textContent = `Default for this category: ${pct(a, 1)}` + (factor.disabled ? "" : " – a different value needs a reason");
+    if (!desc.value.trim() || desc.dataset.auto) { desc.value = c?.name || ""; desc.dataset.auto = "1"; }
+  };
+  desc.oninput = () => { delete desc.dataset.auto; };
+  factor.oninput = () => { factor.dataset.touched = "1"; };
+  cat.onchange = upd; down.oninput = upd;
+  if (e) factor.value = Math.round(e.factor * 1000) / 10;
+  upd();
+  if (e) { factor.value = Math.round(e.factor * 1000) / 10; delete desc.dataset.auto; }
+  const tRow = h("div", { class: "inrow" }, tIn, nowBtn(tIn));
+  const body = h("div", {}, field("Time (site time)", tRow), field("Category", cat), field("Description", desc),
+    field("Count factor (%)", factor, null), factorInfo, craneBox, field("Milestone", mile),
+    h("div", { class: "inrow" }, field("Holds / cranes working", holds), field("Gangs", gangs)),
+    e ? h("div", { class: "muted" }, `Status: ${M.STATUS_LABEL[e.status]}${e.late_entry_reason ? " · late entry: " + e.late_entry_reason : ""}` +
+      `${e.factor_change_reason ? " · factor reason: " + e.factor_change_reason : ""}`) : null);
+  if (!editable) for (const el of body.querySelectorAll("input,select,button")) el.disabled = true;
+  const buttons = editable ? [...(e ? [{ label: "Delete", kind: "danger", value: "delete" }] : []), { label: "Cancel", value: null },
+    { label: e ? "Save" : "Add event", kind: "primary", value: "save" }] : [{ label: "Close", value: null }];
+  const v = await sheet(e ? "SOF event" : "New SOF event", body, buttons);
+  if (v === "delete") {
+    if (await confirm("Delete event", "Delete this event? It stays in the audit trail.", "Delete", "danger")) {
+      await M.softDelete("sof_event", e); toast("Event deleted"); app.refresh();
+    }
+    return;
+  }
+  if (v !== "save") return;
+  const t = fromInput(tIn.value);
+  const c = M.catById(cat.value);
+  if (!t || !desc.value.trim()) return toast("Time and description are required", "bad");
+  const evs = M.eventsFor(nom.id).filter((x) => !e || x.id !== e.id);
+  const fields = { event_time: t, category_id: c.id, description: desc.value.trim(), milestone: mile.value || null,
+    holds_cranes: holds.value.trim() || null, gangs: gangs.value ? Number(gangs.value) : null,
+    cranes_down: c.code === "crane_breakdown" ? Number(down.value || 0) : null,
+    cranes_down_ids: c.code === "crane_breakdown" ? (downIds.value.trim() || null) : null };
+  if (!e && evs.length && ms(t) < Math.max(...evs.map((x) => ms(x.event_time)))) {
+    const why = await ask("Late entry", "Earlier than the last recorded event – reason:");
+    if (!why) return;
+    fields.late_entry_reason = why;
+  }
+  if (fields.milestone && fields.milestone !== "anchored" && evs.some((x) => x.milestone === fields.milestone)) {
+    if (!(await confirm("Milestone", `'${M.MILESTONES[fields.milestone]}' is already recorded. Record again?`, "Record again"))) return;
+  }
+  const a = auto();
+  const f = Math.round(Number(factor.value) * 10) / 1000;
+  fields.factor = factor.disabled ? a : f;
+  if (Math.abs(fields.factor - a) > 1e-9 || c.code === "other_stoppage") {
+    const why = await ask("Count factor", `Factor ${pct(fields.factor, 1)} for '${c.name}'. Reason:`, { value: e?.factor_change_reason || "" });
+    if (!why) return;
+    fields.factor_change_reason = why;
+  }
+  if (e) await M.save("sof_event", fields, e); else await M.addEvent(nom, fields);
+  toast(e ? "Event saved" : "Event added", "good");
+  app.refresh(true);
+}
+
+// ================================================================ M3 LCT
+export function lct(root, app) {
+  if (needNom(root, app)) return;
+  const nom = app.nom();
+  const trips = M.tripsFor(nom.id);
+  const list = h("div", { class: "list" });
+  for (const t of trips) {
+    const m = M.tripMetrics(t);
+    const next = M.TRIP_STEPS.find(([k]) => !t[k]);
+    list.append(h("div", { class: "item tap", onclick: () => tripSheet(app, nom, t) },
+      h("div", { class: "row1" }, h("span", { class: "t" }, `${S.get("craft", t.craft_id)?.name || "?"} · ${t.trip_ticket_no}`),
+        h("span", { class: "when" }, `${M.tlTotal(t)} TL`)),
+      h("div", { class: "muted" }, next ? `Next: ${next[1]}` : `Cycle ${n2(m.cycle_h)} h` + (m.index_cycle_h ? ` (index ${n2(m.index_cycle_h)} h)` : "")),
+      h("div", {}, statusChip(t.status))));
+  }
+  if (!trips.length) list.append(h("div", { class: "empty" }, "No LCT / barge trips yet."));
+  root.append(list);
+  if (M.canEdit("M3")) root.append(h("button", { class: "fab", "aria-label": "New trip", onclick: () => newTrip(app, nom) }, "+"));
+}
+
+async function newTrip(app, nom) {
+  const crafts = S.live("craft").filter((c) => c.active !== false);
+  const lps = S.live("loading_point").filter((c) => c.active !== false);
+  const no = h("input", { placeholder: "Trip ticket no." });
+  const dt = h("input", { type: "date", value: toInput(Date.now()).slice(0, 10) });
+  const craft = select(crafts.map((c) => [c.id, c.name]));
+  const lp = select([["", "—"], ...lps.map((c) => [c.id, c.name])]);
+  const cpc = h("input", { type: "number", min: 0, inputmode: "numeric", value: 0 });
+  const mmo = h("input", { type: "number", min: 0, inputmode: "numeric", value: 0 });
+  const v = await sheet("New LCT / barge trip", h("div", {}, field("Trip ticket no.", no), field("Date", dt), field("LCT / TnB", craft),
+    field("Loading point", lp), h("div", { class: "inrow" }, field("TL CPC", cpc), field("TL MMO", mmo))),
+    [{ label: "Cancel", value: null }, { label: "Create trip", kind: "primary", value: "ok" }]);
+  if (v !== "ok") return;
+  if (!no.value.trim() || !craft.value) return toast("Ticket no. and craft are required", "bad");
+  const t = await M.save("lct_trip", { nomination_id: nom.id, trip_ticket_no: no.value.trim(), trip_date: dt.value, craft_id: craft.value,
+    loading_point_id: lp.value || null, tl_cpc: Number(cpc.value || 0), tl_mmo: Number(mmo.value || 0) });
+  app.refresh(true);
+  tripSheet(app, nom, t);
+}
+
+async function tripSheet(app, nom, t) {
+  const editable = M.canEdit("M3") && M.canChange(t);
+  const steps = h("div", { class: "steps" });
+  const render = () => {
+    steps.innerHTML = "";
+    for (const [k, label] of M.TRIP_STEPS) {
+      const done = !!t[k];
+      steps.append(h("div", { class: `step ${done ? "done" : ""}` },
+        h("div", {}, h("div", { class: "nm" }, label), h("div", { class: "tm" }, done ? fmt(t[k]) : "—")),
+        editable ? h("div", { class: "inrow" },
+          h("button", { class: "btn small", onclick: () => setStepTime(k, label) }, done ? "Edit" : "Set"),
+          done ? null : h("button", { class: "btn small primary", onclick: () => setStep(k, nowIso()) }, "Now")) : null));
+    }
+  };
+  const setStep = async (k, value) => {
+    const trial = { ...t, [k]: value };
+    const errs = M.checkTripTimes(trial);
+    if (errs.length && !(await confirm("Check times", errs.join(" ") + " Save anyway?", "Save"))) return;
+    t = await M.save("lct_trip", { [k]: value }, t);
+    render();
+    app.refresh(true);
+  };
+  const setStepTime = async (k, label) => {
+    const inp = dtInput(t[k]);
+    const v = await sheet(label, field("Time (site time)", h("div", { class: "inrow" }, inp, nowBtn(inp))),
+      [...(t[k] ? [{ label: "Clear", kind: "danger", value: "clear" }] : []), { label: "Cancel", value: null }, { label: "Save", kind: "primary", value: "ok" }]);
+    if (v === "clear") return setStep(k, null);
+    if (v === "ok") return setStep(k, fromInput(inp.value));
+  };
+  render();
+  const m = M.tripMetrics(t);
+  const cpc = h("input", { type: "number", min: 0, value: t.tl_cpc || 0, inputmode: "numeric", disabled: !editable });
+  const mmo = h("input", { type: "number", min: 0, value: t.tl_mmo || 0, inputmode: "numeric", disabled: !editable });
+  const notes = h("textarea", { rows: 2, disabled: !editable }); notes.value = t.field_notes || "";
+  const body = h("div", {}, h("div", { class: "muted" }, `${S.get("craft", t.craft_id)?.name || "?"} · ticket ${t.trip_ticket_no} · ${M.STATUS_LABEL[t.status]}`),
+    h("div", { style: "height:8px" }), steps,
+    h("div", { class: "inrow" }, field("TL CPC", cpc), field("TL MMO", mmo)), field("Field notes", notes),
+    m.cycle_h != null ? h("div", { class: "muted" }, `Cycle ${n2(m.cycle_h)} h · loading ${n2(m.loading_h)} · to MV ${n2(m.travel_out_h)} · unloading ${n2(m.unloading_h)} · back ${n2(m.travel_back_h)}`) : null);
+  const v = await sheet("LCT / barge trip", body, editable ? [{ label: "Delete", kind: "danger", value: "delete" }, { label: "Close", value: null },
+    { label: "Save", kind: "primary", value: "save" }] : [{ label: "Close", value: null }]);
+  if (v === "delete") {
+    if (await confirm("Delete trip", "Delete this trip?", "Delete", "danger")) { await M.softDelete("lct_trip", t); toast("Trip deleted"); app.refresh(); }
+    return;
+  }
+  if (v === "save") {
+    await M.save("lct_trip", { tl_cpc: Number(cpc.value || 0), tl_mmo: Number(mmo.value || 0), field_notes: notes.value.trim() || null }, t);
+    toast("Trip saved", "good");
+    app.refresh(true);
+  }
+}
+
+// ================================================================ M8 anchorage
+export function anchorage(root, app) {
+  if (needNom(root, app)) return;
+  const nom = app.nom();
+  const pos = M.currentPosition(nom.id);
+  const pts = S.live("anchorage_point").filter((p) => p.active !== false).sort((a, b) => a.point_no - b.point_no);
+  root.append(card("Current position", pos ? h("div", {}, h("div", { class: "big" }, M.pointLabel(S.get("anchorage_point", pos.anchorage_point_id))),
+    h("div", { class: "muted" }, `since ${fmt(pos.anchored_at)}`)) : h("div", { class: "empty" }, "Not recorded yet.")));
+  if (M.canEdit("M8")) {
+    root.append(h("div", { class: "inrow" },
+      h("button", { class: "btn", onclick: () => posSheet(app, nom, pts, null) }, "Record arrival"),
+      h("button", { class: "btn primary", disabled: !pos, onclick: () => posSheet(app, nom, pts, pos) }, "Record shifting")));
+  }
+  const hist = S.live("vessel_position").filter((v) => v.nomination_id === nom.id).sort((a, b) => ms(b.anchored_at) - ms(a.anchored_at));
+  root.append(card("History", hist.length ? h("div", { class: "list" }, hist.map((v) => h("div", { class: "item" },
+    h("div", { class: "row1" }, h("span", { class: "t" }, (v.from_point_id ? M.pointLabel(S.get("anchorage_point", v.from_point_id)) + " → " : "") +
+      M.pointLabel(S.get("anchorage_point", v.anchorage_point_id))), h("span", { class: "when" }, fmt(v.anchored_at))),
+    v.reason ? h("div", { class: "muted" }, M.SHIFT_REASONS[v.reason] + (v.requested_by ? ` · requested by ${v.requested_by}` : "")) : null))) : h("div", { class: "empty" }, "—")));
+}
+
+async function posSheet(app, nom, pts, from) {
+  const pt = select(pts.map((p) => [p.id, M.pointLabel(p)]));
+  const at = dtInput(null);
+  const st = dtInput(null);
+  const reason = select(Object.entries(M.SHIFT_REASONS), "charterer_buyer_request");
+  const by = h("input", { placeholder: "name / party" });
+  const body = from ? h("div", {}, h("div", { class: "muted" }, `From ${M.pointLabel(S.get("anchorage_point", from.anchorage_point_id))}`),
+      field("Shifting started", h("div", { class: "inrow" }, st, nowBtn(st))), field("To point", pt),
+      field("Anchored at", h("div", { class: "inrow" }, at, nowBtn(at))), field("Reason", reason), field("Requested by", by),
+      h("small", { class: "muted" }, "Charterer/buyer request counts 0%; other reasons count 100% (shipper). The SOF event is written automatically."))
+    : h("div", {}, field("Point", pt), field("Anchored at", h("div", { class: "inrow" }, at, nowBtn(at))));
+  const v = await sheet(from ? "Vessel shifting" : "Arrival at anchorage", body, [{ label: "Cancel", value: null }, { label: "Save", kind: "primary", value: "ok" }]);
+  if (v !== "ok") return;
+  await M.recordPosition(nom, { pointId: pt.value, anchoredAt: fromInput(at.value), fromPointId: from ? from.anchorage_point_id : null,
+    shiftStart: from ? fromInput(st.value) : null, reason: from ? reason.value : null, requestedBy: from ? (by.value.trim() || null) : null });
+  toast("Position recorded", "good");
+  app.refresh(true);
+}
+
+// ================================================================ M9 / M10 shift
+const shiftSel = { date: null, code: null, tab: "att" };
+export function shift(root, app) {
+  if (!shiftSel.date) Object.assign(shiftSel, currentShiftKey());
+  const d = h("input", { type: "date", value: shiftSel.date, onchange: () => { shiftSel.date = d.value; app.refresh(); } });
+  const seg = (opts, cur, on) => h("div", { class: "seg" }, opts.map(([k, l]) => h("button", { class: cur === k ? "on" : "", onclick: () => on(k) }, l)));
+  root.append(card(null, h("div", { class: "inrow" }, d, seg([["day", "Day"], ["night", "Night"]], shiftSel.code, (k) => { shiftSel.code = k; app.refresh(); })),
+    h("div", { style: "height:8px" }), seg([["att", "Attendance (M9)"], ["to", "Turnover (M10)"]], shiftSel.tab, (k) => { shiftSel.tab = k; app.refresh(); })));
+  const ws = M.findShift(shiftSel.date, shiftSel.code);
+  if (shiftSel.tab === "att") attendance(root, app, ws); else turnover(root, app, ws);
+}
+
+const ATT = [["present", "P"], ["late", "Late"], ["half_shift", "½"], ["absent", "Abs"], ["leave", "Lv"]];
+function attendance(root, app, ws) {
+  const editable = M.canEdit("M9") && (!ws || M.canChange(ws));
+  const rowsAtt = ws ? M.attendanceFor(ws.id) : [];
+  const byPerson = Object.fromEntries(rowsAtt.map((a) => [a.personnel_id, a]));
+  const people = S.live("personnel").filter((p) => p.active !== false);
+  const present = rowsAtt.filter((a) => M.PRESENT.includes(a.attendance)).length;
+  root.append(card(null, h("div", { class: "row1", style: "display:flex;justify-content:space-between;align-items:center" },
+    h("div", {}, h("div", { class: "big" }, String(present)), h("div", { class: "muted" }, `present of ${people.length} listed · ${ws ? M.STATUS_LABEL[ws.status] : "not started"}`)),
+    editable ? h("button", { class: "btn", onclick: async () => {
+      const w = await M.getOrCreateShift(shiftSel.date, shiftSel.code);
+      for (const p of people) if (!byPerson[p.id]) await M.save("shift_attendance", { work_shift_id: w.id, personnel_id: p.id, attendance: "present", nomination_id: app.nomId });
+      toast("All marked present", "good"); app.refresh(true);
+    } }, "All present") : null)));
+  for (const [grp, label] of [["stevedore", "Stevedores"], ["smd_staff", "SMD staff"]]) {
+    const ps = people.filter((p) => p.grp === grp).sort((a, b) => (a.position + a.full_name).localeCompare(b.position + b.full_name));
+    if (!ps.length) continue;
+    const box = card(label);
+    for (const p of ps) {
+      const a = byPerson[p.id];
+      box.append(h("div", { class: "att" }, h("div", { class: "who" }, h("b", {}, p.full_name), h("span", {}, p.position)),
+        h("div", { class: "seg" }, ATT.map(([k, l]) => h("button", { class: a?.attendance === k ? "on" : "", disabled: !editable, onclick: async () => {
+          const w = await M.getOrCreateShift(shiftSel.date, shiftSel.code);
+          if (a) await M.save("shift_attendance", { attendance: k }, a);
+          else await M.save("shift_attendance", { work_shift_id: w.id, personnel_id: p.id, attendance: k, nomination_id: app.nomId });
+          app.refresh(true);
+        } }, l)))));
+    }
+    root.append(box);
+  }
+  if (!people.length) root.append(card(null, h("div", { class: "empty" }, "No personnel listed. Add them on the desktop: Master data → Personnel.")));
+}
+
+function turnover(root, app, ws) {
+  const reports = ws ? S.live("turnover_report").filter((t) => t.work_shift_id === ws.id) : [];
+  const nomId = app.nomId || null;
+  const tr = reports.find((t) => (t.nomination_id || null) === nomId) || null;
+  const editable = M.canEdit("M10") && (!tr || M.canChange(tr));
+  const F = [["vessel_status", "Vessel status at handover"], ["lct_status", "LCT / barge status"], ["delays_summary", "Delays & stoppages this shift"],
+    ["weather_sea", "Weather & sea"], ["equipment_issues", "Equipment / vessel gear issues"], ["safety_environment", "Safety & environment"],
+    ["pending_instructions", "Pending instructions for incoming shift *"], ["attendance_summary", "Attendance"]];
+  const inputs = {};
+  const body = h("div", {});
+  for (const [k, l] of F) {
+    const ta = h("textarea", { rows: k === "pending_instructions" ? 3 : 2, disabled: !editable });
+    ta.value = tr?.[k] || "";
+    inputs[k] = ta;
+    body.append(field(l, ta));
+  }
+  const cs = h("input", { type: "number", inputmode: "numeric", value: tr?.cargo_this_shift_wmt ?? "", disabled: !editable });
+  const ct = h("input", { type: "number", inputmode: "numeric", value: tr?.cargo_to_date_wmt ?? "", disabled: !editable });
+  body.append(h("div", { class: "inrow" }, field("Cargo this shift (WMT)", cs), field("Cargo to date (WMT)", ct)));
+  const ack = tr?.acknowledged_by ? S.get("app_user", tr.acknowledged_by) : null;
+  root.append(card(`Turnover – ${app.nom() ? app.nom().shipment_no : "port / causeway"}`,
+    h("div", { class: "muted" }, tr ? `${M.STATUS_LABEL[tr.status]} · prepared by ${S.get("app_user", tr.prepared_by)?.full_name || "?"}` +
+      (ack ? ` · received by ${ack.full_name} ${fmt(tr.acknowledged_at)}` : " · not yet acknowledged") : "Not written yet for this shift."),
+    editable ? h("button", { class: "btn small", style: "margin-top:8px", onclick: async () => {
+      const w = ws || await M.getOrCreateShift(shiftSel.date, shiftSel.code);
+      const d = M.turnoverPrefill(w, app.nom());
+      for (const [k, v] of Object.entries(d)) { if (inputs[k] && !inputs[k].value.trim()) inputs[k].value = v ?? ""; }
+      if (d.cargo_this_shift_wmt != null && !cs.value) cs.value = d.cargo_this_shift_wmt;
+      if (d.cargo_to_date_wmt != null && !ct.value) ct.value = d.cargo_to_date_wmt;
+      toast("Filled from SOF, LCT, anchorage and attendance – check and edit");
+    } }, "Fill from today's records") : null, body,
+    h("div", { class: "inrow" },
+      editable ? h("button", { class: "btn primary", onclick: async () => {
+        if (!inputs.pending_instructions.value.trim()) return toast("Pending instructions are required", "bad");
+        const w = ws || await M.getOrCreateShift(shiftSel.date, shiftSel.code);
+        const f = Object.fromEntries(F.map(([k]) => [k, inputs[k].value.trim() || (k === "pending_instructions" ? "" : null)]));
+        f.cargo_this_shift_wmt = cs.value ? Number(cs.value) : null; f.cargo_to_date_wmt = ct.value ? Number(ct.value) : null;
+        if (tr) await M.save("turnover_report", f, tr);
+        else await M.save("turnover_report", { ...f, work_shift_id: w.id, nomination_id: nomId, prepared_by: M.ctx.user.id, prepared_at: nowIso() });
+        toast("Turnover saved", "good"); app.refresh(true);
+      } }, "Save turnover") : null,
+      tr && !tr.acknowledged_by && M.canEdit("M10") && tr.prepared_by !== M.ctx.user.id ? h("button", { class: "btn good", onclick: async () => {
+        await M.save("turnover_report", { acknowledged_by: M.ctx.user.id, acknowledged_at: nowIso() }, tr);
+        toast("Received – handover acknowledged", "good"); app.refresh(true);
+      } }, "Acknowledge (incoming)") : null)));
+}
+
+// ================================================================ approvals
+export function approvals(root, app) {
+  const approver = M.isApprover();
+  root.append(card(null, h("div", { class: "muted" }, approver ?
+    "Approve, lock or return records. Unlocking needs a reason and is recorded in the audit trail." :
+    "Submit your finished records for approval. OM / RM approve and lock them.")));
+  const units = [];
+  for (const n of M.nominations().filter((n) => !n.migrated).slice(0, 12)) {
+    units.push({ kind: "Shipment", module: "M1", title: M.nomLabel(n), recs: M.shipmentRecords(n.id) });
+  }
+  for (const n of M.nominations().filter((n) => !n.migrated).slice(0, 3)) {
+    for (const t of M.tripsFor(n.id).slice(0, 10)) units.push({ kind: "LCT trip", module: "M3", title: `${n.shipment_no} · ${S.get("craft", t.craft_id)?.name || "?"} ${t.trip_ticket_no}`, recs: [["lct_trip", t]] });
+  }
+  for (const w of S.live("work_shift").sort((a, b) => ms(b.starts_at) - ms(a.starts_at)).slice(0, 10)) {
+    units.push({ kind: "Shift", module: "M9", title: `${fmtDate(w.starts_at)} ${w.shift === "day" ? "Day" : "Night"} shift`, recs: M.shiftRecords(w) });
+  }
+  const list = h("div", { class: "list" });
+  for (const u of units) {
+    const st = M.unitStatus(u.recs);
+    const acts = [];
+    if (st === "draft" && M.canEdit(u.module) && !approver) acts.push(["Submit", "submitted", "primary"]);
+    if (approver && ["draft", "submitted"].includes(st)) acts.push(["Approve", "approved", "primary"]);
+    if (approver && st !== "locked") acts.push(["Lock", "locked", ""]);
+    if (approver && ["submitted", "approved"].includes(st)) acts.push(["Return", "draft", "danger"]);
+    if (approver && st === "locked") acts.push(["Unlock", "draft", "danger"]);
+    list.append(h("div", { class: "item" }, h("div", { class: "row1" }, h("span", { class: "t" }, u.title), statusChip(st)),
+      h("div", { class: "muted" }, `${u.kind} · ${u.recs.length} record(s)`),
+      acts.length ? h("div", { class: "inrow" }, acts.map(([l, next, kind]) => h("button", { class: `btn small ${kind}`, onclick: async () => {
+        let reason = null;
+        if (l === "Unlock" || l === "Return") { reason = await ask(l, "Reason (recorded in the audit trail):"); if (!reason) return; }
+        else if (!(await confirm(l, `${l} ${u.title}?`, l))) return;
+        const n = await M.setStatus(u.recs, next, reason);
+        toast(`${n} record(s) ${M.STATUS_LABEL[next].toLowerCase()}`, "good"); app.refresh(true);
+      } }, l))) : null));
+  }
+  if (!units.length) list.append(h("div", { class: "empty" }, "Nothing to approve."));
+  root.append(list);
+}
+
+// ================================================================ more / account
+export async function more(root, app) {
+  const pend = await Sync.pendingCount();
+  const iss = await Sync.conflicts();
+  const last = await Sync.lastSync();
+  const u = M.ctx.user;
+  const item = (t, sub, on, right = "›") => h("div", { class: "item tap", onclick: on }, h("div", {}, h("div", { class: "t" }, t), sub ? h("div", { class: "muted" }, sub) : null), h("span", { class: "muted" }, right));
+  root.append(card(null, h("div", { class: "mid" }, u?.full_name || ""), h("div", { class: "muted" }, `${M.roleName(u?.role)} · ${u?.email || ""}`)));
+  root.append(h("div", { class: "list menu" },
+    item("Anchorage & shifting (M8)", "Arrival and shifting between anchorage points", () => app.go("anchorage")),
+    item("Approvals", M.isApprover() ? "Approve, lock, return" : "Submit for approval", () => app.go("approvals")),
+    item("Sync", `${pend} waiting to send · last sync ${last ? fmt(last) : "never"}`, () => app.syncNow(true), "⟳"),
+    item("Sync issues", iss.length ? `${iss.length} change(s) refused by the server` : "None", () => app.go("issues")),
+    item(document.documentElement.classList.contains("light") ? "Dark mode" : "Light mode", null, () => app.toggleTheme(), ""),
+    item("Change password", "Needs signal", () => app.changePassword()),
+    item("Sign out", "Your unsent changes stay on this phone", () => app.signOut(), "")));
+  root.append(h("p", { class: "muted", style: "text-align:center;margin-top:18px" }, `CPC_SMD Mobile ${app.version} · device ${M.ctx.device}`));
+}
+
+export async function issues(root) {
+  const iss = (await Sync.conflicts()).reverse();
+  const why = { conflict: "Changed on another device first", locked: "Record is locked", denied: "Your role may not change this", error: "Server error" };
+  root.append(h("div", { class: "list" }, iss.length ? iss.map((c) => h("div", { class: "item" },
+    h("div", { class: "row1" }, h("span", { class: "t" }, `${c.table.replace(/_/g, " ")}`), h("span", { class: "when" }, fmt(c.at))),
+    h("div", {}, chip(why[c.kind] || c.kind, "f0")), h("div", { class: "muted" }, c.message))) : h("div", { class: "empty" }, "No sync issues.")));
+  if (iss.length) root.append(h("button", { class: "btn", style: "margin-top:12px;width:100%", onclick: async () => {
+    if (await confirm("Clear list", "Clear the list of refused changes? (The server copy is already back on this phone.)", "Clear")) {
+      await S.del("conflicts", iss.map((c) => c.id)); location.reload();
+    } } }, "Clear list"));
+}
