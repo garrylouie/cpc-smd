@@ -1,4 +1,4 @@
-// CPC_SMD Mobile — app shell: sign-in (online or offline), shipment picker, bottom navigation, auto sync.
+// CPC-DIN — app shell: sign-in (online or offline), shipment picker, bottom navigation, auto sync.
 import * as S from "./store.js";
 import * as M from "./model.js";
 import * as V from "./views.js";
@@ -8,7 +8,7 @@ import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser,
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const ROUTES = {
   home: ["Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
@@ -125,7 +125,7 @@ function loginScreen(msg = "") {
   } }, field("Email", email), field("Password", pw), err, btn);
   document.body.innerHTML = "";
   document.body.append(h("div", { class: "login" }, h("div", { class: "box" },
-    h("img", { src: "icons/icon-192.png", alt: "" }), h("h1", {}, "CPC_SMD"),
+    h("img", { src: "icons/icon-192.png", alt: "" }), h("h1", {}, "CPC-DIN"),
     h("div", { class: "muted" }, "Shipping & Marine Department · CPC Dinagat"), form,
     h("p", { class: "muted", style: "margin-top:18px" }, "Use the same email and password as the desktop app. After the first sign-in with signal, you can sign in here without signal."))));
 }
@@ -193,7 +193,7 @@ async function changePassword(first = false) {
 async function signOut() {
   const pend = await S.count("outbox");
   if (!(await confirm("Sign out", pend ? `${pend} change(s) are not sent yet. They stay on this phone and are sent when you sign in again with signal.` :
-    "Sign out of CPC_SMD on this phone?", "Sign out"))) return;
+    "Sign out of CPC-DIN on this device?", "Sign out"))) return;
   M.ctx.cloud.forget();
   M.ctx.user = null;
   offlineCreds = null;
@@ -247,7 +247,7 @@ function paintSide() {
   const ini = (u.full_name || "?").split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   side.replaceChildren(
     h("div", { class: "brand" }, h("img", { src: "icons/icon-192.png", alt: "" }),
-      h("div", { class: "bt" }, h("b", {}, "CPC_SMD"), h("span", {}, "Shipping & Marine Dept."))),
+      h("div", { class: "bt" }, h("b", {}, "CPC-DIN"), h("span", {}, "CPC Dinagat Operations"))),
     h("button", { class: "collapse", title: "Narrow / widen menu", onclick: () => {
       const n = document.body.classList.toggle("narrow"); localStorage.setItem("cpc_smd_side", n ? "narrow" : "wide");
     } }, "«"),
@@ -276,10 +276,10 @@ async function accountMenu() {
 async function exportBackup() {
   const data = await S.dump();
   const pend = data.outbox.length;
-  const doc = { app: "CPC_SMD", version: VERSION, exported_at: new Date().toISOString(), user: M.ctx.user.email, device: M.ctx.device, ...data };
+  const doc = { app: "CPC-DIN", version: VERSION, exported_at: new Date().toISOString(), user: M.ctx.user.email, device: M.ctx.device, ...data };
   const stamp = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 16).replace(/[-:T]/g, "");
   const blob = new Blob([JSON.stringify(doc)], { type: "application/json" });
-  const a = h("a", { href: URL.createObjectURL(blob), download: `CPC_SMD_backup_${stamp}.json` });
+  const a = h("a", { href: URL.createObjectURL(blob), download: `CPC-DIN_backup_${stamp}.json` });
   document.body.append(a); a.click(); a.remove();
   toast(pend ? `Backup saved – includes ${pend} unsent change(s)` : "Backup saved (everything is already on the server)", "good");
 }
@@ -287,8 +287,8 @@ async function exportBackup() {
 async function importBackup(file) {
   if (!file) return;
   let doc;
-  try { doc = JSON.parse(await file.text()); } catch { return toast("Not a CPC_SMD backup file", "bad"); }
-  if (doc.app !== "CPC_SMD" || !Array.isArray(doc.outbox)) return toast("Not a CPC_SMD backup file", "bad");
+  try { doc = JSON.parse(await file.text()); } catch { return toast("Not a CPC-DIN backup file", "bad"); }
+  if (!["CPC-DIN", "CPC_SMD"].includes(doc.app) || !Array.isArray(doc.outbox)) return toast("Not a CPC-DIN backup file", "bad");
   const have = new Set((await S.list("outbox")).map((o) => `${o.table}:${o.row_id}:${o.payload.row_version}`));
   const todo = doc.outbox.filter((o) => !have.has(`${o.table}:${o.row_id}:${o.payload.row_version}`));
   if (!todo.length) return toast("Nothing to restore – no unsent changes in that file");
@@ -328,7 +328,7 @@ async function paintTop(state) {
   const label = state === "syncing" ? "Syncing…" : !navigator.onLine ? `Offline${pend ? " · " + pend : ""}` : pend ? `${pend} to send` : "Synced";
   top.innerHTML = "";
   top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
-    h("div", { class: "tt" }, h("h1", {}, ROUTES[app.route][0]), h("div", { class: "sub" }, app.nom() ? M.nomLabel(app.nom()) : "CPC_SMD")),
+    h("div", { class: "tt" }, h("h1", {}, ROUTES[app.route][0]), h("div", { class: "sub" }, app.nom() ? M.nomLabel(app.nom()) : "CPC-DIN")),
     h("button", { class: "syncbtn", onclick: () => doSync(true) }, h("span", { class: `dot ${cls}` }), label));
   document.getElementById("stale")?.remove();
   if (stale) top.after(h("div", { class: "banner stale", id: "stale" }, `${pend} change(s) not sent for over 12 hours. Connect to signal and press Sync, `,

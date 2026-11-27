@@ -19,7 +19,46 @@ const nowBtn = (inp) => h("button", { class: "btn small now", type: "button", on
 const dtInput = (v) => h("input", { type: "datetime-local", value: toInput(v || Date.now()) });
 
 // ================================================================ HOME (M7)
+/** departments this person works in (TO CPC-DIN-ORM-001 order) */
+export function myDepts() {
+  const all = S.all("department").filter((d) => d.active !== false).sort((a, b) => a.sort_order - b.sort_order);
+  const mine = M.deptsOf(M.me());
+  return mine.includes("*") ? all : all.filter((d) => mine.includes(d.code));
+}
+export function curDept() {
+  const ds = myDepts();
+  let c = null;
+  try { c = localStorage.getItem("cpc_dept"); } catch { /* storage off */ }
+  return ds.find((d) => d.code === c) || ds.find((d) => d.code === "SMD") || ds[0] || null;
+}
+
+/** Admins: how full the free database and file store are (warns at 70 %) */
+function storageCard(root) {
+  const box = card("Storage (free plan)", h("div", { class: "muted" }, "Checking…"));
+  root.append(box);
+  M.ctx.cloud.rpc("storage_usage").then((u) => {
+    if (!u) throw new Error("no data");
+    const line = (label, used, lim) => {
+      const f = lim ? used / lim : 0;
+      return h("div", {}, h("div", { class: "row1" }, h("span", {}, label), h("b", {}, `${(used / 1048576).toFixed(1)} MB of ${(lim / 1048576).toFixed(0)} MB · ${pct(f)}`)),
+        h("div", { class: "meter" }, h("div", { class: f >= 0.9 ? "bad" : f >= 0.7 ? "warn" : "", style: `width:${Math.min(100, f * 100).toFixed(1)}%` })));
+    };
+    const warn = u.db_bytes / u.db_limit >= 0.7 || u.file_bytes / u.file_limit >= 0.7;
+    box.querySelector(".muted").replaceWith(h("div", {}, line("Database", u.db_bytes, u.db_limit), line("Photos / files", u.file_bytes, u.file_limit),
+      warn ? h("p", { class: "bad" }, "Above 70 %. Export a backup, clear old photos, or plan the upgrade (Supabase Pro US$25/month).") : null));
+  }).catch(() => { box.querySelector(".muted").textContent = "Needs signal to check storage."; });
+}
+
 export function home(root, app) {
+  const ds = myDepts(), dept = curDept();
+  if (ds.length > 1) root.append(h("div", { class: "chips span-all" }, ds.map((d) => h("button", { class: d.code === dept?.code ? "on" : "", title: d.name,
+    onclick: () => { try { localStorage.setItem("cpc_dept", d.code); } catch { /* storage off */ } app.refresh(); } }, d.code))));
+  if (M.canManage() && navigator.onLine && M.ctx.cloud) storageCard(root);
+  if (dept && dept.code !== "SMD") {
+    root.append(card(`${dept.name} (${dept.code})`, h("div", { class: "muted" }, `${dept.division}. This department's dashboard comes next in the rollout, in the order of TO CPC-DIN-ORM-001. Its KPIs will follow the department SOP §7.0.`)));
+    return;
+  }
+  if (!dept) { root.append(card(null, h("div", { class: "muted" }, "No department is assigned to you yet. Ask an Admin."))); return; }
   const nom = app.nom();
   const name = (M.ctx.user?.full_name || "").split(" ")[0];
   const reps = nom ? M.reportsFor(nom.id) : [];
@@ -65,7 +104,7 @@ export function home(root, app) {
   root.append(season);
   root.append(upcomingCard(app));
   const dash = h("div", { class: "dash" }, ...root.childNodes);      // laptops: cards side by side
-  dash.firstChild?.classList.add("span-all");
+  dash.querySelector(".mid")?.closest(".card")?.classList.add("span-all");
   root.append(dash);
 }
 
@@ -253,7 +292,7 @@ export function lct(root, app) {
   const tl = trips.reduce((s, t) => s + M.tlTotal(t), 0), cpc = trips.reduce((s, t) => s + (t.tl_cpc || 0), 0);
   const cyc = trips.map((t) => M.tripMetrics(t).cycle_h).filter((x) => x != null);
   root.append(card(null, h("div", { class: "grid2" },
-    h("div", {}, h("div", { class: "muted" }, `${trips.length} trip(s) · truckloads`), h("div", { class: "mid" }, `${tl}`), h("div", { class: "muted" }, `CPC ${cpc} · MMO ${tl - cpc}`)),
+    h("div", {}, h("div", { class: "muted" }, `${trips.length} trip(s) · truckloads`), h("div", { class: "mid" }, `${tl}`), h("div", { class: "muted" }, `CPC ${cpc} · contractors ${tl - cpc}`)),
     h("div", {}, h("div", { class: "muted" }, "Average cycle"), h("div", { class: "mid" }, cyc.length ? `${n2(cyc.reduce((a, b) => a + b, 0) / cyc.length)} h` : "–"))),
     h("button", { class: "btn small", style: "margin-top:8px", onclick: () => openReport(R.lctTripLog(nom)) }, "Trip log report")));
   const list = h("div", { class: "list cols" });
@@ -271,6 +310,37 @@ export function lct(root, app) {
   if (M.canEdit("M3") && M.canAddTo(nom)) root.append(h("button", { class: "fab", "aria-label": "New trip", onclick: () => newTrip(app, nom) }, "+"));
 }
 
+/** CPC truckloads + any number of contractors, each with its truckloads (contractors come from Master data) */
+function loadsEditor(t, editable) {
+  const box = h("div", { class: "loads" });
+  const rows = [];
+  const opts = () => M.contractors().map((c) => [c.id, c.name]);
+  const addRow = (cid = "", n = "") => {
+    const sel = select([["", "— contractor —"], ...opts()], cid);
+    if (cid && !opts().some((o) => o[0] === cid)) sel.append(h("option", { value: cid }, S.get("contractor", cid)?.name || "?"));
+    sel.value = cid;
+    const tl = h("input", { type: "number", min: 0, inputmode: "numeric", value: n, placeholder: "TL" });
+    const rm = h("button", { class: "btn small", type: "button", onclick: () => { line.remove(); rows.splice(rows.indexOf(r), 1); } }, "✕");
+    const line = h("div", { class: "inrow loadrow" }, sel, tl, editable ? rm : null);
+    const r = { sel, tl };
+    rows.push(r);
+    if (!editable) { sel.disabled = true; tl.disabled = true; }
+    list.append(line);
+  };
+  const cpc = h("input", { type: "number", min: 0, inputmode: "numeric", value: t ? (t.tl_cpc || 0) : 0, disabled: !editable });
+  const list = h("div", {});
+  if (t) for (const [cid, n] of Object.entries(M.contractorLoads(t))) addRow(cid, n);
+  if (!rows.length && editable) addRow();
+  box.append(field("Truckloads – CPC", cpc), h("div", { class: "fl" }, "Truckloads – contractors"), list,
+    editable ? h("button", { class: "btn small", type: "button", onclick: () => addRow() }, "+ Add contractor") : null);
+  return {
+    el: box,
+    cpc: () => Number(cpc.value || 0),
+    read: () => rows.map((r) => ({ contractor_id: r.sel.value, truckloads: Number(r.tl.value || 0) })).filter((x) => x.contractor_id && x.truckloads > 0),
+    check: () => rows.some((r) => !r.sel.value && Number(r.tl.value || 0) > 0) ? "Choose the contractor for each truckload line" : null,
+  };
+}
+
 async function newTrip(app, nom) {
   const crafts = S.live("craft").filter((c) => c.active !== false);
   const lps = S.live("loading_point").filter((c) => c.active !== false);
@@ -278,16 +348,17 @@ async function newTrip(app, nom) {
   const dt = h("input", { type: "date", value: toInput(Date.now()).slice(0, 10) });
   const craft = select(crafts.map((c) => [c.id, c.name]));
   const lp = select([["", "—"], ...lps.map((c) => [c.id, c.name])]);
-  const cpc = h("input", { type: "number", min: 0, inputmode: "numeric", value: 0 });
-  const mmo = h("input", { type: "number", min: 0, inputmode: "numeric", value: 0 });
+  const loads = loadsEditor(null, true);
   const v = await sheet("New LCT / barge trip", h("div", {}, field("Trip ticket no.", no), field("Date", dt), field("LCT / TnB", craft),
-    field("Loading point", lp), h("div", { class: "inrow" }, field("TL CPC", cpc), field("TL MMO", mmo))),
+    field("Loading point", lp), loads.el),
     [{ label: "Cancel", value: null }, { label: "Create trip", kind: "primary", value: "ok" }]);
   if (v !== "ok") return;
   if (!no.value.trim() || !craft.value) return toast("Ticket no. and craft are required", "bad");
+  if (loads.check()) return toast(loads.check(), "bad");
   if (M.tripsFor(nom.id).some((x) => x.trip_ticket_no === no.value.trim())) return toast("Trip ticket number already exists for this shipment", "bad");
-  const t = await M.save("lct_trip", { nomination_id: nom.id, trip_ticket_no: no.value.trim(), trip_date: dt.value, craft_id: craft.value,
-    loading_point_id: lp.value || null, tl_cpc: Number(cpc.value || 0), tl_mmo: Number(mmo.value || 0) });
+  let t = await M.save("lct_trip", { nomination_id: nom.id, trip_ticket_no: no.value.trim(), trip_date: dt.value, craft_id: craft.value,
+    loading_point_id: lp.value || null, tl_cpc: loads.cpc(), tl_mmo: 0 });
+  t = await M.saveLoads(t, loads.read());
   app.refresh(true);
   tripSheet(app, nom, t);
 }
@@ -323,15 +394,14 @@ async function tripSheet(app, nom, t) {
   };
   render();
   const m = M.tripMetrics(t);
-  const cpc = h("input", { type: "number", min: 0, value: t.tl_cpc || 0, inputmode: "numeric", disabled: !editable });
-  const mmo = h("input", { type: "number", min: 0, value: t.tl_mmo || 0, inputmode: "numeric", disabled: !editable });
+  const loads = loadsEditor(t, editable);
   const notes = h("textarea", { rows: 2, disabled: !editable }); notes.value = t.field_notes || "";
   const crafts = S.live("craft").filter((c) => c.active !== false || c.id === t.craft_id || c.id === t.tug_id);
   const det = buildForm(tripDetailFields(crafts), t, !editable);
   const detBox = h("div", { style: "display:none" }, det.body);
   const body = h("div", {}, h("div", { class: "muted" }, `${S.get("craft", t.craft_id)?.name || "?"} · ticket ${t.trip_ticket_no} · ${M.STATUS_LABEL[t.status]}`),
     h("div", { style: "height:8px" }), steps,
-    h("div", { class: "inrow" }, field("TL CPC", cpc), field("TL MMO", mmo)), field("Field notes", notes),
+    loads.el, field("Field notes", notes),
     h("button", { class: "btn small", type: "button", onclick: () => { detBox.style.display = detBox.style.display ? "" : "none"; } }, "Ticket details (craft, tug, ore, weather…)"), detBox,
     m.cycle_h != null ? h("div", { class: "muted" }, `Cycle ${n2(m.cycle_h)} h · loading ${n2(m.loading_h)} · to MV ${n2(m.travel_out_h)} · unloading ${n2(m.unloading_h)} · back ${n2(m.travel_back_h)}`) : null);
   const v = await sheet("LCT / barge trip", body, editable ? [{ label: "Delete", kind: "danger", value: "delete" }, { label: "Close", value: null },
@@ -343,7 +413,9 @@ async function tripSheet(app, nom, t) {
   if (v === "save") {
     const d = det.check((x) => (M.tripsFor(nom.id).some((o) => o.id !== t.id && o.trip_ticket_no === x.trip_ticket_no) ? ["Trip ticket number already exists for this shipment."] : []));
     if (!d) return;
-    await M.save("lct_trip", { ...d, tl_cpc: Number(cpc.value || 0), tl_mmo: Number(mmo.value || 0), field_notes: notes.value.trim() || null }, t);
+    if (loads.check()) return toast(loads.check(), "bad");
+    t = await M.save("lct_trip", { ...d, tl_cpc: loads.cpc(), field_notes: notes.value.trim() || null }, t);
+    await M.saveLoads(t, loads.read());
     toast("Trip saved", "good");
     app.refresh(true);
   }
@@ -357,7 +429,8 @@ function tripDetailFields(crafts) {
     { k: "weather", label: "Weather condition" },
     { k: "loading_point_id", label: "Loading point / causeway", type: "choice", opts: S.live("loading_point").filter((l) => l.active !== false).map((l) => [l.id, l.name]) },
     { k: "tx_operator", label: "TX operator onboard" }, { k: "equipment_id", label: "TX / equipment ID" },
-    { k: "assigned_to", label: "Assigned to", type: "choice", opts: [["CPC", "CPC"], ["MMO", "MMO"], ["CPC & MMO", "CPC & MMO"]] }];
+    { k: "assigned_to", label: "Assigned to", type: "choice", opts: () => [["CPC", "CPC"], ...M.contractors().map((c) => [c.name, c.name]),
+      ["CPC & contractor(s)", "CPC & contractor(s)"]] }];
 }
 const kvl = (k, v) => h("div", { class: "kvr" }, h("span", {}, k), h("b", {}, v));
 
@@ -607,7 +680,7 @@ export async function more(root, app) {
     }),
     item("Sign out", "Your unsent changes stay on this phone", () => app.signOut(), ""));
   root.append(h("div", { class: "list menu" }, items));
-  root.append(h("p", { class: "muted", style: "text-align:center;margin-top:18px" }, `CPC_SMD Mobile ${app.version} · device ${M.ctx.device}`));
+  root.append(h("p", { class: "muted", style: "text-align:center;margin-top:18px" }, `CPC-DIN ${app.version} · device ${M.ctx.device}`));
 }
 
 export async function issues(root) {

@@ -257,3 +257,13 @@ table.mini th:first-child, table.mini td:first-child { text-align: left; }
 /* season filter beside the shipment picker */
 .picker { display: flex; gap: 8px; } .picker select.season { flex: 0 0 132px; } .picker select:not(.season) { flex: 1; min-width: 0; }
 @media (min-width: 1024px) { .picker { max-width: 700px; } }
+/* v2.2: contractor truckload lines, access table, department chips, storage meter */
+.fl { font-size: 12px; color: var(--muted); font-weight: 600; margin: 6px 0 4px; }
+.loadrow { margin: 0 0 6px; } .loadrow select { flex: 1 1 60%; } .loadrow input { flex: 0 0 90px; } .loadrow .btn { flex: 0 0 auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chips button { border: 1px solid var(--card-b); background: var(--card); color: var(--text); border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+.chips button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+.meter { height: 10px; border-radius: 6px; background: var(--track); overflow: hidden; margin: 6px 0 2px; }
+.meter > div { height: 100%; background: var(--good); } .meter > div.warn { background: var(--amber); } .meter > div.bad { background: var(--bad); }
+table.access { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.access td { padding: 4px 4px; border-bottom: 1px solid var(--track); } table.access select { min-height: 34px; padding: 4px 6px; }

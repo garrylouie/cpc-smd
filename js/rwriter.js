@@ -108,7 +108,7 @@ export async function toPdf(rep) {
   const { jsPDF } = window.jspdf;
   const autoTable = window.autoTable || ((d, o) => d.autoTable(o));
   const doc = new jsPDF({ orientation: rep.landscape ? "landscape" : "portrait", unit: "mm", format: "a4" });
-  doc.setProperties({ title: rep.title, creator: "CPC_SMD" });
+  doc.setProperties({ title: rep.title, creator: "CPC-DIN" });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   const ml = 10, mr = 10, mt = 10, mb = 14, cw = W - ml - mr;
   const navy = [0x1f, 0x3a, 0x6e];
@@ -205,7 +205,7 @@ const colL = (n) => { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = St
 export async function toXlsx(rep) {
   await loadScript("lib/exceljs.min.js");
   const wb = new window.ExcelJS.Workbook();
-  wb.creator = "CPC_SMD";
+  wb.creator = "CPC-DIN";
   const ws = wb.addWorksheet(rep.title.slice(0, 31).replace(/\//g, "-"));
   const tables = rep.blocks.filter((b) => b && b.table);
   let ncols = Math.max(5, ...tables.map((b) => b.cols.length));

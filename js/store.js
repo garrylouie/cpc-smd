@@ -1,13 +1,13 @@
 // Offline store: every table lives in IndexedDB and in memory (a season is a few thousand rows).
 // Same tables and columns as the desktop app and the server.
 const DB_NAME = "cpc_smd";
-const DB_VERSION = 1;
+const DB_VERSION = 2;                        // v2: departments, contractors, truckloads per contractor
 
-export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user"];
+export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user", "department"];
 export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel", "vessel", "work_shift", "nomination",
   "nomination_eta", "draft_survey_report", "lct_trip", "vessel_position", "shift_attendance", "turnover_report",
-  "sof_event"];
-const KEY = { app_role_def: "code" };
+  "sof_event", "contractor", "lct_trip_load"];
+const KEY = { app_role_def: "code", department: "code" };
 const EXTRA = ["outbox", "audit", "conflicts", "state"];
 
 let idb = null;

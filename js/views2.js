@@ -330,6 +330,12 @@ const MASTER = {
     sort: (a, b) => a.name.localeCompare(b.name), title: (c) => c.name,
     sub: (c) => `${CRAFT_TYPES.find((t) => t[0] === c.craft_type)?.[1] || c.craft_type}${c.capacity_mt ? ` · ${n0(c.capacity_mt)} MT` : ""}` +
       ([c.idx_loading_h, c.idx_travel_out_h, c.idx_unloading_h, c.idx_travel_back_h].every((v) => v != null) ? ` · index cycle ${n2(c.idx_loading_h + c.idx_travel_out_h + c.idx_unloading_h + c.idx_travel_back_h)} h` : "") },
+  contractor: { label: "Contractors", fields: [{ k: "name", label: "Contractor name", req: true }, { k: "contact_person", label: "Contact person" },
+    { k: "phone", label: "Phone" }, { k: "rate_php_per_tl", label: "Rate per truckload (PHP)", type: "float" }, { k: "contract_no", label: "Contract no." },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => a.name.localeCompare(b.name), title: (c) => c.name,
+    sub: (c) => [c.contact_person, c.phone, c.rate_php_per_tl != null ? `PHP ${n2(c.rate_php_per_tl)} / TL` : null, c.contract_no ? `contract ${c.contract_no}` : null].filter(Boolean).join(" · "),
+    validate: (x, row) => (S.live("contractor").some((o) => o.name.toLowerCase() === (x.name || "").toLowerCase() && (!row || o.id !== row.id)) ? [`${x.name} is already enrolled.`] : []) },
   loading_point: { label: "Loading points", fields: [{ k: "name", label: "Name", req: true }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.name.localeCompare(b.name), title: (l) => l.name, sub: () => "" },
 };
@@ -434,7 +440,13 @@ async function importPersonnel(app, file) {
 }
 
 // ================================================================ users & roles
-const LEVELS = [["", "—  no access"], ["R", "Review (read, return)"], ["E", "Encode (add / edit)"], ["A", "Approve & lock"]];
+const LEVELS = [["N", "—  no access"], ["V", "View only"], ["R", "Review (read, return)"], ["E", "Encode (add / edit)"], ["A", "Approve & lock"]];
+const LV_SHORT = { N: "none", "": "view", V: "view", R: "review", E: "encode", A: "approve" };
+const FLAGS = [["can_approve", "Approve, lock and unlock records"], ["can_manage", "Admin – users, roles and access"], ["sees_audit", "See the audit trail"]];
+const J = (x, d) => (typeof x === "string" ? (() => { try { return JSON.parse(x); } catch { return d; } })() : (x ?? d));
+const depts = () => S.all("department").filter((d) => d.active !== false).sort((a, b) => a.sort_order - b.sort_order);
+const deptText = (u) => { const d = M.deptsOf(u); return d.includes("*") ? "All departments" : d.join(", "); };
+const admins = () => S.all("app_user").filter((u) => u.active && M.flagOf(u, "can_manage"));
 export function users(root, app) {
   if (!users.tab) users.tab = "users";
   root.append(h("div", { class: "seg", style: "margin:8px 0" }, [["users", "Users"], ["roles", "Roles"]].map(([k, l]) =>
@@ -447,12 +459,13 @@ export function users(root, app) {
     const us = S.all("app_user").sort((a, b) => (b.active - a.active) || a.full_name.localeCompare(b.full_name));
     root.append(h("div", { class: "list cols" }, us.map((u) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => userSheet(app, u) : null },
       h("div", { class: "row1" }, h("span", { class: "t" }, u.full_name), u.active ? chip(M.roleName(u.role)) : chip("inactive", "f0")),
-      h("div", { class: "muted" }, [u.position, u.email, u.must_change_password ? "must change password" : null].filter(Boolean).join(" · "))))));
+      h("div", { class: "muted" }, [u.position, u.email, deptText(u), M.flagOf(u, "can_manage") ? "Admin" : null,
+        Object.keys(J(u.perms, {})).length ? "own access" : null, u.must_change_password ? "must change password" : null].filter(Boolean).join(" · "))))));
     if (mg) root.append(h("button", { class: "fab", "aria-label": "Add user", onclick: () => addUser(app) }, "+"));
   } else {
     const count = {};
     for (const u of S.all("app_user").filter((x) => x.active)) count[u.role] = (count[u.role] || 0) + 1;
-    const short = { "": "–", R: "Review", E: "Encode", A: "Approve" };
+    const short = { N: "–", "": "View", R: "Review", E: "Encode", A: "Approve" };
     root.append(h("div", { class: "list cols" }, M.roles().map((r) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => editRole(app, r) : null },
       h("div", { class: "row1" }, h("span", { class: "t" }, r.name), r.active === false ? chip("inactive", "f0") : chip(`${count[r.code] || 0} user(s)`)),
       h("div", { class: "muted" }, Object.keys(M.MODULES).map((m) => `${m} ${short[r.perms[m] || ""]}`).join(" · ")),
@@ -481,22 +494,43 @@ async function showPassword(email, pw) {
     h("button", { class: "btn", onclick: () => navigator.clipboard?.writeText(pw).then(() => toast("Copied"), () => {}) }, "Copy")), [{ label: "Done", kind: "primary", value: 1 }]);
 }
 
+/** department chips; "All" means every department (head office, Admins) */
+function deptPicker(initial) {
+  let sel = new Set(initial);
+  const box = h("div", { class: "chips" });
+  const paint = () => {
+    box.replaceChildren(h("button", { type: "button", class: sel.has("*") ? "on" : "", onclick: () => { sel = sel.has("*") ? new Set() : new Set(["*"]); paint(); } }, "All"),
+      ...depts().map((d) => h("button", { type: "button", title: `${d.name} (${d.division})`, class: sel.has(d.code) || sel.has("*") ? "on" : "",
+        onclick: () => { sel.delete("*"); sel.has(d.code) ? sel.delete(d.code) : sel.add(d.code); paint(); } }, d.code)));
+  };
+  paint();
+  return { el: box, value: () => (sel.has("*") ? ["*"] : [...sel]) };
+}
+
 async function addUser(app) {
+  let dp;
   const res = await formSheet("Add user", [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position" },
     { k: "role", label: "Role", type: "choice", req: true, opts: roleOpts }, { k: "email", label: "Email (sign-in)", req: true }], {},
-    { validate: (x) => (/^[^@\s]+@[^@\s]+$/.test(x.email || "") ? [] : ["Enter a valid email."]) });
+    { validate: (x) => (/^[^@\s]+@[^@\s]+$/.test(x.email || "") ? (dp.value().length ? [] : ["Choose at least one department."]) : ["Enter a valid email."]),
+      onBuild: (f) => { dp = deptPicker(["SMD"]); f.inputs.email.closest(".field").after(h("div", { class: "field" }, h("span", {}, "Department(s)"), dp.el)); } });
   if (!res || res.action !== "ok") return;
   const pw = tempPassword();
   const v = res.values;
-  if (!(await callUsers({ action: "create", email: v.email, full_name: v.full_name, position: v.position, role: v.role, temp_password: pw }))) return;
+  if (!(await callUsers({ action: "create", email: v.email, full_name: v.full_name, position: v.position, role: v.role, departments: dp.value(), temp_password: pw }))) return;
   await showPassword(v.email, pw);
   afterUsers(app);
 }
 
 async function userSheet(app, u) {
+  const own = J(u.perms, {});
   const a = await sheet(u.full_name, h("div", { class: "kvlist" }, kvRow("Role", M.roleName(u.role)), kvRow("Position", u.position || "–"),
-    kvRow("Email", u.email), kvRow("Active", u.active ? "Yes" : "No")), [{ label: "Reset password", value: "reset" },
-    { label: u.active ? "Deactivate" : "Reactivate", kind: u.active ? "danger" : "good", value: "toggle" }, { label: "Edit", kind: "primary", value: "edit" }]);
+    kvRow("Email", u.email), kvRow("Department(s)", deptText(u)), kvRow("Active", u.active ? "Yes" : "No"),
+    kvRow("Access", Object.keys(M.MODULES).map((m) => `${m} ${LV_SHORT[M.levelOf(u, m)]}${m in own ? "*" : ""}`).join(" · ")),
+    kvRow("Rights", FLAGS.filter(([k]) => M.flagOf(u, k)).map(([, l]) => l).join(" · ") || "–"),
+    Object.keys(own).length ? h("p", { class: "muted" }, "* set for this person (differs from the role)") : null),
+    [{ label: "Reset password", value: "reset" }, { label: u.active ? "Deactivate" : "Reactivate", kind: u.active ? "danger" : "good", value: "toggle" },
+      { label: "Access", value: "access" }, { label: "Edit", kind: "primary", value: "edit" }]);
+  if (a === "access") return accessSheet(app, u);
   if (a === "edit") {
     const res = await formSheet(`Edit ${u.full_name}`, [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position" },
       { k: "role", label: "Role", type: "choice", req: true, opts: roleOpts }], u);
@@ -514,6 +548,39 @@ async function userSheet(app, u) {
   }
 }
 
+/** what this one person may see and do: departments, a level per module (role default or own), and rights */
+async function accessSheet(app, u) {
+  const own = J(u.perms, {}), flags = J(u.flags, {});
+  const dp = deptPicker(M.deptsOf(u));
+  const r = M.roleDef(u.role);
+  const mods = Object.entries(M.MODULES).map(([m, name]) => {
+    const def = r && r.active !== false ? (r.perms[m] || "") : "";
+    const s = select([["~", `Role default (${LV_SHORT[def]})`], ...LEVELS], m in own ? own[m] : "~");
+    return { m, name, s };
+  });
+  const fl = FLAGS.map(([k, l]) => ({ k, l, s: select([["~", `Role default (${r?.[k] ? "yes" : "no"})`], ["1", "Yes"], ["0", "No"]],
+    typeof flags[k] === "boolean" ? (flags[k] ? "1" : "0") : "~") }));
+  const body = h("div", {},
+    h("p", { class: "muted" }, `Role: ${M.roleName(u.role)}. Leave "Role default" unless this person needs more or less than the role gives. The server enforces this and the audit trail records each change.`),
+    h("div", { class: "field" }, h("span", {}, "Department(s) – which dashboards and records this person works in"), dp.el),
+    h("div", { class: "fl" }, "Access per module"),
+    h("table", { class: "access" }, mods.map((x) => h("tr", {}, h("td", {}, h("b", {}, x.m), " ", x.name), h("td", {}, x.s)))),
+    h("div", { class: "fl", style: "margin-top:10px" }, "Rights"),
+    h("table", { class: "access" }, fl.map((x) => h("tr", {}, h("td", {}, x.l), h("td", {}, x.s)))));
+  if (await sheet(`Access – ${u.full_name}`, body, [{ label: "Cancel", value: null }, { label: "Save access", kind: "primary", value: "ok" }], { width: 640 }) !== "ok") return;
+  const departments = dp.value();
+  if (!departments.length) return toast("Choose at least one department", "bad");
+  const perms = Object.fromEntries(mods.filter((x) => x.s.value !== "~").map((x) => [x.m, x.s.value]));
+  const nflags = Object.fromEntries(fl.filter((x) => x.s.value !== "~").map((x) => [x.k, x.s.value === "1"]));
+  const willManage = "can_manage" in nflags ? nflags.can_manage : !!r?.can_manage;
+  if (u.id === M.ctx.user.id && !willManage) return toast("You cannot remove your own Admin right", "bad");
+  if (Object.values(perms).includes("A") && !("can_approve" in nflags) && !r?.can_approve) nflags.can_approve = true;
+  const nAdmins = admins().filter((x) => x.id !== u.id).length + (willManage && u.active ? 1 : 0);
+  if (willManage && !M.flagOf(u, "can_manage") && nAdmins > 3 &&
+    !(await confirm("More than 3 Admins", `This makes ${nAdmins} Admins. The plan is 2–3 (IDM Superintendent, OM, RM). Continue?`, "Continue"))) return;
+  if (await callUsers({ action: "update", id: u.id, departments, perms, flags: nflags })) { toast("Access saved"); afterUsers(app); }
+}
+
 function roleCode(name) {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "role";
   const taken = new Set(S.all("app_role_def").map((r) => r.code));
@@ -524,17 +591,17 @@ function roleCode(name) {
 
 async function editRole(app, role) {
   const fields = [{ k: "name", label: "Role name", req: true, ph: "e.g. General Manager, VP Operations" },
-    ...Object.entries(M.MODULES).map(([code, name]) => ({ k: `p_${code}`, label: `${code}  ${name}`, type: "choice", req: true, opts: LEVELS, dflt: "", section: "Access per module" })),
+    ...Object.entries(M.MODULES).map(([code, name]) => ({ k: `p_${code}`, label: `${code}  ${name}`, type: "choice", req: true, opts: LEVELS, dflt: "V", section: "Access per module" })),
     { k: "can_approve", label: "Can approve, lock and unlock records", type: "bool", dflt: false, section: "Rights" },
-    { k: "can_manage", label: "Can add users and roles", type: "bool", dflt: false, section: "Rights" },
+    { k: "can_manage", label: "Admin – users, roles and access", type: "bool", dflt: false, section: "Rights" },
     { k: "sees_audit", label: "Can see the audit trail", type: "bool", dflt: false, section: "Rights" },
     { k: "active", label: "Active (can be given to users)", type: "bool", dflt: true, section: "Rights" }];
   const vals = role ? { name: role.name, can_approve: role.can_approve, can_manage: role.can_manage, sees_audit: role.sees_audit, active: role.active !== false,
-    ...Object.fromEntries(Object.keys(M.MODULES).map((m) => [`p_${m}`, role.perms[m] || ""])) } : {};
+    ...Object.fromEntries(Object.keys(M.MODULES).map((m) => [`p_${m}`, role.perms[m] || "V"])) } : {};
   const res = await formSheet(role ? role.name : "New role", fields, vals, {
     onBuild: (f) => {
       if (role?.code === "admin") { f.inputs.can_manage.disabled = true; f.inputs.active.disabled = true; }
-      const quick = h("div", { class: "inrow", style: "margin:6px 0" }, [["All: view only", "R"], ["All: approve", "A"], ["Clear", ""]].map(([t, lvl]) =>
+      const quick = h("div", { class: "inrow", style: "margin:6px 0" }, [["All: view only", "V"], ["All: approve", "A"], ["Clear", "N"]].map(([t, lvl]) =>
         h("button", { class: "btn small", type: "button", onclick: () => { for (const m of Object.keys(M.MODULES)) f.inputs[`p_${m}`].value = lvl; } }, t)));
       f.inputs[`p_${Object.keys(M.MODULES)[0]}`].closest(".field").before(quick);
     },
@@ -542,7 +609,7 @@ async function editRole(app, role) {
   });
   if (!res || res.action !== "ok") return;
   const x = res.values;
-  const perms = Object.fromEntries(Object.keys(M.MODULES).map((m) => [m, x[`p_${m}`]]).filter(([, l]) => l));
+  const perms = Object.fromEntries(Object.keys(M.MODULES).map((m) => [m, x[`p_${m}`]]).filter(([, l]) => l && l !== "V"));   // view only is the default (not stored)
   let canApprove = x.can_approve;
   if (Object.values(perms).includes("A")) canApprove = true;          // approving in a module needs the approve right
   const row = { code: role ? role.code : roleCode(x.name), name: x.name, perms, can_approve: canApprove,

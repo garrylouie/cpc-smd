@@ -154,7 +154,7 @@ export function laytimeComputation(nom) {
     blocks.push(KV("OPERATIONAL CONDITIONS / FORECAST", [["Weather Condition", txt(r.weather) || "", ""], ["Sea Condition", txt(r.sea_condition) || "", ""],
       ["ETC/D", txt(r.etc_remarks) || "", ""]]));
   }
-  blocks.push("Operational record of actual events (CPC_SMD). The official Statement of Facts is issued separately.");
+  blocks.push("Operational record of actual events (CPC-DIN). The official Statement of Facts is issued separately.");
   return { title: "Laytime Computation", subtitle: `${nom.shipment_no} – ${vname(nom)}`, landscape: true, blocks,
     signatories: signatories(), status: nom.status, stem: stem(nom, "Laytime_Computation") };
 }
@@ -212,20 +212,27 @@ export function despatchWorksheet(season, fx = null) {
 export function lctTripLog(nom) {
   const trips = S.live("lct_trip").filter((t) => t.nomination_id === nom.id)
     .sort((a, b) => ((ms(a.loading_start) ?? -Infinity) - (ms(b.loading_start) ?? -Infinity)) || String(a.trip_date).localeCompare(String(b.trip_date)));
+  // one truckload column per contractor that loaded on this shipment
+  const ids = [...new Set(trips.flatMap((t) => Object.keys(M.contractorLoads(t))))]
+    .sort((a, b) => (S.get("contractor", a)?.name || "").localeCompare(S.get("contractor", b)?.name || ""));
   const rows = trips.map((t, i) => {
     const m = M.tripMetrics(t);
-    return [i + 1, t.trip_ticket_no, S.get("craft", t.craft_id)?.name || "", t.tl_cpc, t.tl_mmo, M.tlTotal(t), L(t.arrival_causeway),
+    const cl = M.contractorLoads(t);
+    return [i + 1, t.trip_ticket_no, S.get("craft", t.craft_id)?.name || "", t.tl_cpc, ...ids.map((c) => cl[c] || null), M.tlTotal(t), L(t.arrival_causeway),
       L(t.loading_start), L(t.loading_end), m.loading_h, L(t.departure_causeway), L(t.alongside_mv), m.travel_out_h, L(t.unloading_start),
       L(t.unloading_end), m.unloading_h, L(t.cast_off), m.cycle_h, m.index_cycle_h ?? null, m.variance_h ?? null];
   });
-  const cyc = rows.map((r) => r[17]).filter((x) => x != null);
-  const t = Table(null, [Col("Seq", 5, "int", "center"), Col("Ticket", 8), Col("LCT/TnB", 14), Col("CPC", 6, "n0"), Col("MMO", 6, "n0"),
-    Col("TL", 6, "n0"), Col("Arrival", 12, "dt"), Col("Loading Start", 12, "dt"), Col("Loading End", 12, "dt"), Col("Load h", 7, "n2"),
+  const nC = ids.length;
+  const cyc = rows.map((r) => r[16 + nC]).filter((x) => x != null);
+  const t = Table(null, [Col("Seq", 5, "int", "center"), Col("Ticket", 8), Col("LCT/TnB", 14), Col("CPC", 6, "n0"),
+    ...ids.map((c) => Col(S.get("contractor", c)?.name || "Contractor", 7, "n0")), Col("TL", 6, "n0"), Col("Arrival", 12, "dt"), Col("Loading Start", 12, "dt"), Col("Loading End", 12, "dt"), Col("Load h", 7, "n2"),
     Col("Causeway Departure", 12, "dt"), Col("Vessel Alongside", 12, "dt"), Col("To MV h", 7, "n2"), Col("Start Unloading", 12, "dt"),
     Col("End Unloading", 12, "dt"), Col("Unload h", 7, "n2"), Col("Cast Off", 12, "dt"), Col("Cycle h", 7, "n2"), Col("Index h", 7, "n2"),
-    Col("Var h", 7, "n2")], rows, ["", "", "TOTAL", psum(rows.map((r) => r[3] || 0)), psum(rows.map((r) => r[4] || 0)),
-    psum(rows.map((r) => r[5] || 0)), ...Array(11).fill(null), cyc.length ? psum(cyc) / cyc.length : null, null, null],
-    "Cycle = loading + causeway→vessel + unloading + vessel→causeway. Total row shows average cycle.");
+    Col("Var h", 7, "n2")], rows, ["", "", "TOTAL", ...Array.from({ length: nC + 2 }, (_, k) => psum(rows.map((r) => r[3 + k] || 0))),
+    ...Array(11).fill(null), cyc.length ? psum(cyc) / cyc.length : null, null, null],
+    "Cycle = loading + causeway→vessel + unloading + vessel→causeway. Total row shows average cycle." +
+    ids.map((c, k) => { const ct = S.get("contractor", c); const n = psum(rows.map((r) => r[4 + k] || 0));
+      return ct?.rate_php_per_tl ? ` ${ct.name}: ${n} TL × PHP ${ct.rate_php_per_tl.toLocaleString("en-US", { minimumFractionDigits: 2 })} = PHP ${(n * ct.rate_php_per_tl).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ""; }).join(""));
   return { title: "LCT / TnB Movements", subtitle: `${nom.shipment_no} – ${vname(nom)}`, landscape: true, blocks: [t],
     signatories: signatories(), status: nom.status, stem: stem(nom, "LCT_Trip_Log") };
 }

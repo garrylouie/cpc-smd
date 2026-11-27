@@ -25,11 +25,31 @@ function roleDef(code) {
   return b ? { code, name: b[1], perms: b[2], can_approve: !!b[3], can_manage: !!b[4], sees_audit: !!b[5], active: true } : null;
 }
 export const roleName = (code) => roleDef(code)?.name || code || "";
-export const perm = (module, role = ctx.user?.role) => { const r = roleDef(role); return r && r.active !== false ? (r.perms[module] || "") : ""; };
-export const canEdit = (module) => ["E", "A"].includes(perm(module));
-export const canSee = (module) => ["R", "E", "A"].includes(perm(module));
-export const canReview = (module) => ["R", "A"].includes(perm(module));
-const flag = (k) => { const r = roleDef(ctx.user?.role); return !!(r && r.active !== false && r[k]); };
+const J = (x, d) => (typeof x === "string" ? (() => { try { return JSON.parse(x); } catch { return d; } })() : (x ?? d));
+/** the signed-in person's current record (rights may change on the server while signed in) */
+export const me = () => (ctx.user ? S.get("app_user", ctx.user.id) || ctx.user : null);
+/** access levels: N none · "" view · R review · E encode · A approve. A person's own override wins over the role. */
+export function levelOf(u, module) {
+  if (!u) return "N";
+  const p = J(u.perms, {});
+  if (module in p) return p[module] === "V" ? "" : p[module];
+  const r = roleDef(u.role);
+  return r && r.active !== false ? (r.perms[module] || "") : "";       // same rule as the server's user_level()
+}
+export function flagOf(u, k) {
+  if (!u) return false;
+  const f = J(u.flags, {});
+  if (typeof f[k] === "boolean") return f[k];
+  const r = roleDef(u.role);
+  return !!(r && r.active !== false && r[k]);
+}
+export const deptsOf = (u) => J(u?.departments, ["SMD"]);
+export const inDept = (code, u = me()) => { const d = deptsOf(u); return d.includes("*") || d.includes(code); };
+export const perm = (module) => levelOf(me(), module);
+export const canEdit = (module) => inDept("SMD") && ["E", "A"].includes(perm(module));
+export const canSee = (module) => inDept("SMD") && perm(module) !== "N";
+export const canReview = (module) => inDept("SMD") && ["R", "A"].includes(perm(module));
+const flag = (k) => flagOf(me(), k);
 export const isApprover = () => flag("can_approve");
 export const canManage = () => flag("can_manage");
 export const seesAudit = () => flag("sees_audit");
@@ -71,6 +91,8 @@ const DEFAULTS = {
   craft: { name: "", craft_type: "lct", owner: null, capacity_mt: null, idx_loading_h: null, idx_travel_out_h: null,
     idx_unloading_h: null, idx_travel_back_h: null, active: true },
   loading_point: { name: "", active: true },
+  contractor: { name: "", contact_person: null, phone: null, rate_php_per_tl: null, contract_no: null, remarks: null, active: true },
+  lct_trip_load: { nomination_id: null, lct_trip_id: null, contractor_id: null, truckloads: 0 },
 };
 
 /** create (no id) or update a row: stamps it, queues it for upload and writes the audit trail */
@@ -172,7 +194,32 @@ export async function addEvent(nom, fields) {
 }
 
 // ------------------------------------------------------------------- LCT
-export const tlTotal = (t) => (t.tl_cpc || 0) + (t.tl_mmo || 0);
+export const tlTotal = (t) => (t.tl_cpc || 0) + (t.tl_mmo || 0);       // tl_mmo holds the contractors' total
+export const MMO_ID = "5cfaa0fc-4a75-5711-a395-f8a98e83792f";
+export const contractors = (all = false) => S.live("contractor").filter((c) => all || c.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+export const loadsFor = (tripId) => S.live("lct_trip_load").filter((l) => l.lct_trip_id === tripId);
+/** truckloads per contractor on a trip; trips entered before contractors were enrolled count as MMO */
+export function contractorLoads(t) {
+  const ls = loadsFor(t.id);
+  if (ls.length) { const out = {}; for (const l of ls) out[l.contractor_id] = (out[l.contractor_id] || 0) + (l.truckloads || 0); return out; }
+  return t.tl_mmo ? { [MMO_ID]: t.tl_mmo } : {};
+}
+/** save the contractor truckloads of a trip (rows added, changed, removed) and keep the trip's total in step */
+export async function saveLoads(trip, list) {
+  const want = {};
+  for (const x of list) if (x.contractor_id && x.truckloads) want[x.contractor_id] = (want[x.contractor_id] || 0) + Number(x.truckloads);
+  const have = loadsFor(trip.id);
+  for (const l of have) {
+    if (!(l.contractor_id in want)) await softDelete("lct_trip_load", l);
+    else if (want[l.contractor_id] !== l.truckloads) await save("lct_trip_load", { truckloads: want[l.contractor_id] }, l);
+  }
+  for (const [cid, n] of Object.entries(want)) {
+    if (!have.some((l) => l.contractor_id === cid)) await save("lct_trip_load", { nomination_id: trip.nomination_id, lct_trip_id: trip.id, contractor_id: cid, truckloads: n });
+  }
+  const total = Object.values(want).reduce((a, b) => a + b, 0);
+  const cur = S.get("lct_trip", trip.id);
+  return cur.tl_mmo === total ? cur : save("lct_trip", { tl_mmo: total }, cur);
+}
 const hrs = (a, b) => (a && b ? (ms(b) - ms(a)) / 3600e3 : null);
 export const TRIP_STEPS = [["arrival_causeway", "Arrival at causeway"], ["loading_start", "Loading start"],
   ["loading_end", "Loading end"], ["departure_causeway", "Departure from causeway"], ["alongside_mv", "Alongside MV"],
@@ -321,7 +368,7 @@ export function shiftRecords(ws) {
 }
 
 /** Encoders change drafts only; approvers may also change submitted/approved; nobody changes locked. */
-export const isAdmin = () => ctx.user?.role === "admin";
+export const isAdmin = () => canManage();          // the Admins: IDM Superintendent, OM, RM (users with the manage right)
 /** part of the 2026 shipments brought in from the Excel workbooks */
 export const isImported = (row) => (!row ? false : "migrated" in row && "shipment_no" in row ? !!row.migrated
   : !!(row.nomination_id && S.get("nomination", row.nomination_id)?.migrated));
