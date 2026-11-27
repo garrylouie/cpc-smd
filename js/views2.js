@@ -23,7 +23,7 @@ const notEditable = (row) => toast(row.status === "locked" ? "This record is loc
 export async function openReport(rep) {
   for (;;) {
     const v = await sheet(rep.title, h("div", { class: "paperwrap", html: toHtml(rep) }),
-      [{ label: "Close", value: null }, { label: "Excel", value: "xlsx" }, { label: "PDF", kind: "primary", value: "pdf" }]);
+      [{ label: "Close", value: null }, { label: "Excel", value: "xlsx" }, { label: "PDF", kind: "primary", value: "pdf" }], { width: rep.landscape ? 1100 : 860 });
     if (!v) return;
     try {
       toast(v === "pdf" ? "Making the PDF…" : "Making the Excel file…");
@@ -79,7 +79,7 @@ export function noms(root, app) {
   if (!noms.season) noms.season = app.nom()?.season || seasons[0];
   root.append(h("div", { class: "seg", style: "margin:8px 0" }, seasons.slice(0, 4).map((s) =>
     h("button", { class: noms.season === s ? "on" : "", onclick: () => { noms.season = s; app.refresh(); } }, String(s)))));
-  const list = h("div", { class: "list" });
+  const list = h("div", { class: "list cols" });
   for (const n of all.filter((x) => x.season === noms.season).sort((a, b) => String(a.shipment_no).localeCompare(b.shipment_no))) {
     list.append(h("div", { class: "item tap", onclick: () => nomSheet(app, n) },
       h("div", { class: "row1" }, h("span", { class: "t" }, M.nomShort(n)), chip(cap(n.state))),
@@ -164,7 +164,7 @@ export function survey(root, app) {
   root.append(card(null, h("div", { class: "grid2" },
     h("div", {}, h("div", { class: "muted" }, "Loaded to date"), h("div", { class: "mid" }, `${n0(loaded)} WMT`)),
     h("div", {}, h("div", { class: "muted" }, "Balance"), h("div", { class: "mid" }, `${n0(plan - loaded)} WMT`)))));
-  const list = h("div", { class: "list" });
+  const list = h("div", { class: "list cols" });
   for (const r of reps) {
     list.append(h("div", { class: "item tap", onclick: () => surveySheet(app, nom, r) },
       h("div", { class: "row1" }, h("span", { class: "t" }, `Report ${r.report_no}`), h("span", { class: "when" }, fmt(r.survey_as_of))),
@@ -240,7 +240,7 @@ const REPORTS = [
 
 export function reports(root, app) {
   root.append(card(null, h("div", { class: "muted" }, "A4 PDF and Excel, the same layout as the laptops. Records that are not approved print “DRAFT – NOT APPROVED”. Files are made on this phone – no signal needed.")));
-  root.append(h("div", { class: "list" }, REPORTS.map(([k, t, sub]) => h("div", { class: "item tap", onclick: () => reportParams(app, k, t) },
+  root.append(h("div", { class: "list cols" }, REPORTS.map(([k, t, sub]) => h("div", { class: "item tap", onclick: () => reportParams(app, k, t) },
     h("div", { class: "t" }, t), h("div", { class: "muted" }, sub)))));
 }
 
@@ -328,7 +328,7 @@ export function master(root, app) {
   const ed = M.canEdit("MD");
   if (master.tab === "cats") {
     root.append(card(null, h("div", { class: "muted" }, "Laytime categories (spec v1.0). Count factors change per event by reviewers, per nomination for can test, and automatically for crane breakdown.")));
-    root.append(h("div", { class: "list" }, M.categories().map((c) => h("div", { class: "item" },
+    root.append(h("div", { class: "list cols" }, M.categories().map((c) => h("div", { class: "item" },
       h("div", { class: "row1" }, h("span", { class: "t" }, c.name), chip(pct(c.default_factor), c.default_factor === 0 ? "f0" : c.default_factor < 1 ? "fp" : "")),
       h("div", { class: "muted" }, `${c.code}${c.is_deduction ? " · deduction" : ""}`)))));
     return;
@@ -340,7 +340,7 @@ export function master(root, app) {
       h("button", { class: "btn small", style: "margin-top:8px", onclick: () => inp.click() }, "Import from Excel / CSV"), inp));
   }
   const rows = S.live(master.tab).sort(spec.sort);
-  root.append(h("div", { class: "list" }, rows.length ? rows.map((r) => h("div", { class: "item tap", onclick: () => editMaster(app, master.tab, r) },
+  root.append(h("div", { class: "list cols" }, rows.length ? rows.map((r) => h("div", { class: "item tap", onclick: () => editMaster(app, master.tab, r) },
     h("div", { class: "row1" }, h("span", { class: "t" }, spec.title(r)), r.active === false ? chip("inactive", "f0") : null),
     spec.sub(r) ? h("div", { class: "muted" }, spec.sub(r)) : null)) : h("div", { class: "empty" }, "None yet.")));
   if (ed) root.append(h("button", { class: "fab", "aria-label": "Add", onclick: () => editMaster(app, master.tab, null) }, "+"));
@@ -432,7 +432,7 @@ export function users(root, app) {
     : "What each role may do per module. Add a role for head office or other departments, then give it to a user. Needs signal.")));
   if (users.tab === "users") {
     const us = S.all("app_user").sort((a, b) => (b.active - a.active) || a.full_name.localeCompare(b.full_name));
-    root.append(h("div", { class: "list" }, us.map((u) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => userSheet(app, u) : null },
+    root.append(h("div", { class: "list cols" }, us.map((u) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => userSheet(app, u) : null },
       h("div", { class: "row1" }, h("span", { class: "t" }, u.full_name), u.active ? chip(M.roleName(u.role)) : chip("inactive", "f0")),
       h("div", { class: "muted" }, [u.position, u.email, u.must_change_password ? "must change password" : null].filter(Boolean).join(" · "))))));
     if (mg) root.append(h("button", { class: "fab", "aria-label": "Add user", onclick: () => addUser(app) }, "+"));
@@ -440,7 +440,7 @@ export function users(root, app) {
     const count = {};
     for (const u of S.all("app_user").filter((x) => x.active)) count[u.role] = (count[u.role] || 0) + 1;
     const short = { "": "–", R: "Review", E: "Encode", A: "Approve" };
-    root.append(h("div", { class: "list" }, M.roles().map((r) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => editRole(app, r) : null },
+    root.append(h("div", { class: "list cols" }, M.roles().map((r) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => editRole(app, r) : null },
       h("div", { class: "row1" }, h("span", { class: "t" }, r.name), r.active === false ? chip("inactive", "f0") : chip(`${count[r.code] || 0} user(s)`)),
       h("div", { class: "muted" }, Object.keys(M.MODULES).map((m) => `${m} ${short[r.perms[m] || ""]}`).join(" · ")),
       h("div", { class: "muted" }, [r.can_approve ? "approves" : null, r.can_manage ? "users & roles" : null, r.sees_audit ? "audit trail" : null].filter(Boolean).join(" · "))))));

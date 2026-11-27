@@ -5,10 +5,10 @@ import * as V from "./views.js";
 import * as V2 from "./views2.js";
 import * as Sync from "./sync.js";
 import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser, forgetOffline } from "./cloud.js";
-import { h, sheet, toast, confirm, field } from "./ui.js";
+import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "1.1.0";
+const VERSION = "2.0.0";
 const ROUTES = {
   home: ["Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
@@ -47,7 +47,7 @@ const app = {
     localStorage.setItem("cpc_smd_theme", light ? "light" : "dark");
     render();
   },
-  changePassword, signOut,
+  changePassword, signOut, exportBackup, importBackup, accountMenu,
   extraNav() {
     const inNav = navRoutes();
     const out = [];
@@ -65,6 +65,10 @@ async function boot() {
   M.ctx.cloud = new Cloud();
   await S.open();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js").catch(() => {});
+  // ask the browser not to clear this app's data under storage pressure (laptops and phones)
+  if (navigator.storage?.persist) navigator.storage.persist().then((ok) => { M.ctx.persisted = ok; }).catch(() => {});
+  let wasWide = isWide();
+  window.addEventListener("resize", () => { if (isWide() !== wasWide) { wasWide = isWide(); render(); } });
   window.addEventListener("online", () => { M.ctx.online = true; doSync(false); paintTop(); });
   window.addEventListener("offline", () => { M.ctx.online = false; paintTop(); });
   window.addEventListener("hashchange", () => { app.route = (location.hash || "#home").slice(1); render(); });
@@ -80,7 +84,9 @@ function start(user) {
   app.route = (location.hash || "#home").slice(1);
   if (!ROUTES[app.route]) app.route = "home";
   document.body.innerHTML = "";
-  document.body.append(h("header", { class: "top", id: "top" }), h("div", { class: "picker", id: "picker" }), h("main", { id: "main" }), nav());
+  document.body.append(h("aside", { class: "side", id: "side" }), h("header", { class: "top", id: "top" }),
+    h("div", { class: "picker", id: "picker" }), h("main", { id: "main" }), nav());
+  if (localStorage.getItem("cpc_smd_side") === "narrow") document.body.classList.add("narrow");
   navKey = navRoutes().join();
   render();
   doSync(false);
@@ -205,6 +211,80 @@ async function doSync(loud) {
   if (res.pulled || res.pushed) render(); else paintTop();
 }
 
+// ------------------------------------------------------------------ laptop sidebar (wide screens)
+const SIDE = () => [
+  ["Overview", [["home", "Dashboard", "M7", true]]],
+  ["Shipment", [["noms", "Nominations", "M0", M.canSee("M0")], ["sof", "SOF events & laytime", "M1", M.canSee("M1")],
+    ["survey", "Draft survey / daily update", "M2", M.canSee("M2")], ["lct", "LCT / barge trips", "M3", M.canSee("M3")],
+    ["anchorage", "Anchorage & shifting", "M8", M.canSee("M8")]]],
+  ["Shift", [["shift", "Attendance & turnover", "M9", M.canSee("M9") || M.canSee("M10")]]],
+  ["Output", [["reports", "Reports (PDF / Excel)", "", true]]],
+  ["Admin", [["approvals", "Approvals", "", true], ["master", "Master data", "", true], ["users", "Users & roles", "", M.canManage() || M.isApprover()],
+    ["issues", "Sync issues", "", true], ["audit", "Audit trail", "", M.seesAudit()]]]];
+
+function paintSide() {
+  const side = document.getElementById("side");
+  if (!side) return;
+  if (!isWide()) { side.replaceChildren(); return; }          // phones: bottom bar instead
+  const u = M.ctx.user || {};
+  const ini = (u.full_name || "?").split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  side.replaceChildren(
+    h("div", { class: "brand" }, h("img", { src: "icons/icon-192.png", alt: "" }),
+      h("div", { class: "bt" }, h("b", {}, "CPC_SMD"), h("span", {}, "Shipping & Marine Dept."))),
+    h("button", { class: "collapse", title: "Narrow / widen menu", onclick: () => {
+      const n = document.body.classList.toggle("narrow"); localStorage.setItem("cpc_smd_side", n ? "narrow" : "wide");
+    } }, "«"),
+    h("nav", { class: "sidenav" }, SIDE().map(([sec, items]) => {
+      const vis = items.filter((i) => i[3]);
+      return vis.length ? [h("div", { class: "sec" }, sec), vis.map(([r, label, code]) => h("button", { class: app.route === r ? "on" : "", title: label,
+        onclick: () => app.go(r) }, h("span", { class: code ? "code" : "code abbr" }, code || label.slice(0, 2)), h("span", { class: "lbl" }, label)))] : null;
+    })),
+    h("button", { class: "me", onclick: () => accountMenu() }, h("span", { class: "av" }, ini),
+      h("span", { class: "who" }, h("b", {}, u.full_name || ""), h("span", {}, M.roleName(u.role))), h("span", { class: "lbl" }, "▾")),
+    h("div", { class: "ver" }, `v${VERSION} · CPC Dinagat Operations`));
+}
+
+async function accountMenu() {
+  const light = document.documentElement.classList.contains("light");
+  const v = await sheet(M.ctx.user.full_name, h("div", { class: "muted" }, `${M.roleName(M.ctx.user.role)} · ${M.ctx.user.email || ""}`), [
+    { label: light ? "Dark mode" : "Light mode", value: "theme" }, { label: "Change password", value: "pw" },
+    { label: "Export backup", value: "backup" }, { label: "Sign out", kind: "danger", value: "out" }]);
+  if (v === "theme") app.toggleTheme();
+  if (v === "pw") changePassword();
+  if (v === "backup") exportBackup();
+  if (v === "out") signOut();
+}
+
+// ------------------------------------------------------------------ backup (unsent changes are safe even if the browser is cleared)
+async function exportBackup() {
+  const data = await S.dump();
+  const pend = data.outbox.length;
+  const doc = { app: "CPC_SMD", version: VERSION, exported_at: new Date().toISOString(), user: M.ctx.user.email, device: M.ctx.device, ...data };
+  const stamp = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  const blob = new Blob([JSON.stringify(doc)], { type: "application/json" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: `CPC_SMD_backup_${stamp}.json` });
+  document.body.append(a); a.click(); a.remove();
+  toast(pend ? `Backup saved – includes ${pend} unsent change(s)` : "Backup saved (everything is already on the server)", "good");
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  let doc;
+  try { doc = JSON.parse(await file.text()); } catch { return toast("Not a CPC_SMD backup file", "bad"); }
+  if (doc.app !== "CPC_SMD" || !Array.isArray(doc.outbox)) return toast("Not a CPC_SMD backup file", "bad");
+  const have = new Set((await S.list("outbox")).map((o) => `${o.table}:${o.row_id}:${o.payload.row_version}`));
+  const todo = doc.outbox.filter((o) => !have.has(`${o.table}:${o.row_id}:${o.payload.row_version}`));
+  if (!todo.length) return toast("Nothing to restore – no unsent changes in that file");
+  if (!(await confirm("Restore unsent changes", `${todo.length} unsent change(s) from ${doc.user} (${doc.exported_at.slice(0, 16).replace("T", " ")} UTC) ` +
+    "will be sent to the server. Changes already sent are not repeated.", "Restore"))) return;
+  for (const o of todo.sort((a, b) => a.seq - b.seq)) {
+    await S.put(o.table, [o.payload]);
+    await S.add("outbox", { table: o.table, row_id: o.row_id, payload: o.payload, queued_at: o.queued_at || Date.now() });
+  }
+  toast(`${todo.length} change(s) restored – sending`, "good");
+  doSync(true);
+}
+
 // ------------------------------------------------------------------ rendering
 let navKey = "";
 function nav() {
@@ -224,12 +304,18 @@ async function paintTop(state) {
   const top = document.getElementById("top");
   if (!top) return;
   const pend = await Sync.pendingCount();
+  const outbox = pend ? await S.list("outbox") : [];
+  const oldest = Math.min(...outbox.map((o) => o.queued_at || Date.now()));
+  const stale = pend && Date.now() - oldest > 12 * 3600e3;
   const cls = state === "syncing" ? "pend" : !navigator.onLine ? "off" : lastRes?.error || lastRes?.refused?.length ? "err" : pend ? "pend" : "";
   const label = state === "syncing" ? "Syncing…" : !navigator.onLine ? `Offline${pend ? " · " + pend : ""}` : pend ? `${pend} to send` : "Synced";
   top.innerHTML = "";
   top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
     h("div", { class: "tt" }, h("h1", {}, ROUTES[app.route][0]), h("div", { class: "sub" }, app.nom() ? M.nomLabel(app.nom()) : "CPC_SMD")),
     h("button", { class: "syncbtn", onclick: () => doSync(true) }, h("span", { class: `dot ${cls}` }), label));
+  document.getElementById("stale")?.remove();
+  if (stale) top.after(h("div", { class: "banner stale", id: "stale" }, `${pend} change(s) not sent for over 12 hours. Connect to signal and press Sync, `,
+    h("a", { href: "#", onclick: (e) => { e.preventDefault(); exportBackup(); } }, "or save a backup file"), "."));
 }
 
 function paintPicker() {
@@ -260,6 +346,7 @@ async function render() {
       (b.dataset.r === "more" && !inNav.includes(app.route)));
     await paintTop();
     paintPicker();
+    paintSide();
     const main = document.getElementById("main");
     const fresh = h("div", {});
     await ROUTES[app.route][1](fresh, app);

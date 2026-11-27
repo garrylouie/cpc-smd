@@ -1,11 +1,10 @@
 {
   "name": "CPC_SMD – Shipping & Marine",
   "short_name": "CPC_SMD",
-  "description": "CPC Dinagat Shipping & Marine Department: SOF, laytime, LCT trips, shifts and approvals.",
+  "description": "CPC Dinagat Shipping & Marine Department: nominations, SOF and laytime, draft survey, LCT trips, shifts, reports and approvals – on laptops and phones.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#0d1942",
   "theme_color": "#0d1942",
   "icons": [

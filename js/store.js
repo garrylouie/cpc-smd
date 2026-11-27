@@ -61,7 +61,7 @@ export async function remove(t, ids) {
 export async function writeLocal(t, row, auditRow) {
   const tx = idb.transaction([t, "outbox", "audit"], "readwrite");
   tx.objectStore(t).put(row);
-  tx.objectStore("outbox").add({ table: t, row_id: row.id, payload: row });
+  tx.objectStore("outbox").add({ table: t, row_id: row.id, payload: row, queued_at: Date.now() });
   if (auditRow) tx.objectStore("audit").add(auditRow);
   await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
   mem[t].set(row.id, row);
@@ -91,6 +91,13 @@ export async function setState(k, v) {
   const tx = idb.transaction("state", "readwrite");
   tx.objectStore("state").put({ k, v });
   await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
+}
+
+/** everything on this device, for a backup file */
+export async function dump() {
+  const out = { tables: {}, outbox: await list("outbox"), conflicts: await list("conflicts") };
+  for (const t of [...REFERENCE, ...SYNCED]) out.tables[t] = all(t);
+  return out;
 }
 
 /** forget everything on this phone (used when a different person signs in) */

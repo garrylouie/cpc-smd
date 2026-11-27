@@ -11,7 +11,7 @@ export function h(tag, attrs = {}, ...kids) {
     else if (k === "value") el.value = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(c));
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : document.createTextNode(c));
   return el;
 }
 
@@ -24,9 +24,32 @@ export function toast(msg, kind = "") {
 }
 
 /** bottom sheet; buttons: [{label, kind, value}] -> resolves with value (or null when closed) */
-export function sheet(title, body, buttons = [{ label: "Close", value: null }]) {
+export const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
+const SIZES = "cpc_smd_sheet_sizes";
+const sheetKey = (title) => String(title).replace(/\b[A-Z]{2}\d+\b/g, "SH#").replace(/\d+/g, "#").slice(0, 60);
+const loadSizes = () => { try { return JSON.parse(localStorage.getItem(SIZES) || "{}"); } catch { return {}; } };
+
+export function sheet(title, body, buttons = [{ label: "Close", value: null }], { width = null } = {}) {
   return new Promise((resolve) => {
-    const close = (v) => { wrap.classList.remove("open"); setTimeout(() => wrap.remove(), 250); resolve(v); };
+    const key = sheetKey(title);
+    let start = null;
+    const close = (v) => {
+      if (isWide() && start && (Math.abs(panel.offsetWidth - start[0]) > 4 || Math.abs(panel.offsetHeight - start[1]) > 4)) {
+        const all = loadSizes(); all[key] = [panel.offsetWidth, panel.offsetHeight];        // the person resized it: keep that size
+        try { localStorage.setItem(SIZES, JSON.stringify(all)); } catch { /* storage full */ }
+      }
+      document.removeEventListener("keydown", onKey);
+      wrap.classList.remove("open"); setTimeout(() => wrap.remove(), 250); resolve(v);
+    };
+    const onKey = (e) => {
+      if (document.querySelector(".sheet-wrap:last-of-type") !== wrap) return;
+      if (e.key === "Escape") { e.preventDefault(); close(null); }
+      if (e.key === "Enter" && !e.shiftKey && e.target.tagName === "INPUT" && wrap.contains(e.target)) {
+        const p = actions.querySelector(".btn.primary");
+        if (p) { e.preventDefault(); p.click(); }
+      }
+    };
+    document.addEventListener("keydown", onKey);
     const actions = h("div", { class: "sheet-actions" }, buttons.map((b) =>
       h("button", { class: `btn ${b.kind || ""}`, onclick: async () => {
         if (b.check) { const ok = await b.check(); if (!ok) return; }
@@ -36,8 +59,17 @@ export function sheet(title, body, buttons = [{ label: "Close", value: null }]) 
       h("div", { class: "sheet-head" }, h("h3", {}, title), h("button", { class: "x", "aria-label": "Close", onclick: () => close(null) }, "✕")),
       h("div", { class: "sheet-body" }, body), actions);
     const wrap = h("div", { class: "sheet-wrap", onclick: (e) => { if (e.target === wrap) close(null); } }, panel);
+    if (isWide()) {
+      const saved = loadSizes()[key];
+      if (saved) { panel.style.width = `${saved[0]}px`; panel.style.height = `${saved[1]}px`; }
+      else if (width) panel.style.width = `${width}px`;
+    }
     document.body.append(wrap);
-    requestAnimationFrame(() => wrap.classList.add("open"));
+    requestAnimationFrame(() => {
+      wrap.classList.add("open");
+      start = [panel.offsetWidth, panel.offsetHeight];
+      if (isWide()) panel.querySelector(".sheet-body input:not([disabled]), .sheet-body select:not([disabled]), .sheet-body textarea:not([disabled])")?.focus();
+    });
   });
 }
 
@@ -95,7 +127,7 @@ export function ring(frac, value, caption, c1 = "--accent", c2 = "--accent2", si
 /** vertical bars [{label, value}] with the best one labelled */
 export function bars(items, unit = "") {
   if (!items.length) return h("div", { class: "empty" }, "No draft survey reports yet");
-  const W = 320, H = 150, top = 26, bottom = H - 22, n = items.length, slot = W / n, bw = Math.min(12, slot * 0.4);
+  const W = isWide() ? 520 : 320, H = 150, top = 26, bottom = H - 22, n = items.length, slot = W / n, bw = Math.min(12, slot * 0.4);
   const mx = Math.max(...items.map((i) => i.value)) || 1;
   const best = items.reduce((b, it, i) => (it.value > items[b].value ? i : b), 0);
   const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "bars", preserveAspectRatio: "none" });

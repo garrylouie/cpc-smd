@@ -179,3 +179,78 @@ table.mini th:first-child, table.mini td:first-child { text-align: left; }
 .paper tr.total td { background: #E8EDF5; font-weight: bold; } .paper .note { font-size: 9.5px; color: #444; }
 .paper .sigs { display: flex; gap: 16px; margin-top: 22px; } .paper .sigs > div { flex: 1; } .paper .sigs span { font-size: 10px; }
 .att .who { cursor: pointer; }
+
+/* v2.0: one app for phones and laptops. Below 1024 px: phone layout (bottom bar, sheets from the bottom).
+   From 1024 px: laptop layout like the desktop app – sidebar, wide content, side-by-side cards, centred resizable windows. */
+.side { display: none; }
+.sheet-body { flex: 1 1 auto; min-height: 0; }
+.banner.stale { margin: 0 14px 6px; } .banner.stale a { color: inherit; font-weight: 700; }
+@media (min-width: 1024px) {
+  :root { --side-w: 264px; }
+  body.narrow { --side-w: 76px; }
+  .nav { display: none; }
+  .side { display: flex; flex-direction: column; position: fixed; left: 0; top: 0; bottom: 0; width: var(--side-w); z-index: 8;
+    background: rgba(5,10,30,.55); border-right: 1px solid var(--card-b); padding: 16px 12px 10px; overflow-y: auto;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  :root.light .side { background: #0f2561; color: #e7ecf7; --muted: #a9b8da; --strong: #fff; --track: rgba(255,255,255,.12); }
+  .side .brand { display: flex; gap: 12px; align-items: center; padding: 2px 6px 10px; }
+  .side .brand img { width: 44px; height: 44px; border-radius: 10px; }
+  .side .bt b { display: block; font-size: 20px; color: var(--strong); } .side .bt span { font-size: 12px; color: var(--muted); }
+  .side .collapse { align-self: flex-start; margin: 0 6px 6px; border: 1px solid var(--card-b); background: transparent; color: var(--muted); border-radius: 6px; padding: 1px 12px; cursor: pointer; }
+  .side .sec { margin: 14px 10px 4px; font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: var(--muted); }
+  .sidenav button { display: flex; gap: 10px; width: 100%; align-items: center; border: 0; background: transparent; color: var(--text);
+    padding: 9px 10px; border-radius: 10px; cursor: pointer; text-align: left; font-size: 14.5px; }
+  :root.light .sidenav button { color: #e7ecf7; }
+  .sidenav button:hover { background: var(--track); }
+  .sidenav button.on { background: linear-gradient(90deg, rgba(47,109,246,.55), rgba(47,109,246,.25)); color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
+  .sidenav .code { min-width: 30px; color: var(--muted); font-size: 13px; } .sidenav button.on .code { color: #cfe0ff; }
+  .side .me { margin-top: auto; display: flex; gap: 10px; align-items: center; border: 1px solid var(--card-b); background: var(--card); color: inherit;
+    border-radius: 14px; padding: 8px 10px; cursor: pointer; text-align: left; }
+  .side .av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; flex: none;
+    background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+  .side .who { flex: 1; min-width: 0; } .side .who b { display: block; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side .who span { font-size: 12px; color: var(--muted); }
+  .side .ver { font-size: 11px; color: var(--muted); padding: 8px 6px 0; }
+  body.narrow .side .bt, body.narrow .sidenav .lbl, body.narrow .side .sec, body.narrow .side .who, body.narrow .side .me .lbl, body.narrow .side .ver { display: none; }
+  body.narrow .side .collapse { transform: scaleX(-1); }
+  body.narrow .sidenav button { justify-content: center; } body.narrow .sidenav .code { min-width: 0; }
+  body.narrow .side .me { justify-content: center; padding: 8px 0; }
+
+  .top, .picker, main, .banner.stale { margin-left: calc(var(--side-w) + 24px); margin-right: 24px; }
+  .top { padding: 18px 0 10px; background: linear-gradient(180deg, var(--bg1) 75%, transparent); }
+  .top .emb { display: none; }
+  .top h1 { font-size: 26px; } .top .sub { font-size: 14px; }
+  .syncbtn { padding: 9px 16px; font-size: 14px; border-radius: 12px; cursor: pointer; background: linear-gradient(90deg, var(--primary), #4c86ff); color: #fff; border: 0; }
+  :root.light .syncbtn { background: var(--primary); }
+  .picker { max-width: 520px; }
+  main { max-width: none; padding: 4px 0 40px; }
+  main > * { max-width: 1500px; }
+  .dash { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 0 18px; align-items: start; }
+  .dash > .card { margin: 9px 0; }
+  .dash > .span-all { grid-column: 1 / -1; }
+  .dash > .span2 { grid-column: span 2; }
+  .list.cols { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 10px; }
+  .card { padding: 16px 20px; }
+  .fab { bottom: 28px; right: 32px; width: 62px; height: 62px; cursor: pointer; }
+  .item.tap:hover { border-color: var(--accent); }
+  .btn:hover:not(:disabled) { filter: brightness(1.15); }
+  .seg button { cursor: pointer; }
+  .toast { bottom: 28px; }
+  input, select, textarea { min-height: 38px; padding: 8px 11px; }
+  .btn { min-height: 38px; padding: 8px 14px; }
+
+  /* pop-ups: centred windows; drag the bottom-right corner to resize (remembered per kind of window) */
+  .sheet-wrap { align-items: center; }
+  .sheet { width: 640px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); min-width: 380px; min-height: 200px;
+    border-radius: 16px; resize: both; overflow: hidden; transform: scale(.97); opacity: 0; transition: transform .18s, opacity .18s; padding-bottom: 0; }
+  .sheet-wrap.open .sheet { transform: none; opacity: 1; }
+  .grab { display: none; }
+  .sheet-head { padding: 14px 18px 6px; }
+  .sheet-body { padding: 0 18px 10px; }
+  .sheet-actions { padding: 10px 18px 14px; justify-content: flex-end; }
+  .sheet-actions .btn { flex: 0 0 auto; min-width: 110px; }
+  .paperwrap { margin: 0 -18px; }
+}
+@media (min-width: 1500px) { .dash { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1024px) { .sidenav .code.abbr { visibility: hidden; min-width: 0; width: 0; margin-right: -10px; }
+  body.narrow .sidenav .code.abbr { visibility: visible; width: auto; margin: 0; } }

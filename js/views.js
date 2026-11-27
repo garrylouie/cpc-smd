@@ -2,7 +2,7 @@
 import * as S from "./store.js";
 import * as M from "./model.js";
 import * as L from "./laytime.js";
-import { h, sheet, toast, confirm, ask, field, select, ring, bars, rows, card, chip, statusChip } from "./ui.js";
+import { h, sheet, toast, confirm, ask, field, select, ring, bars, rows, card, chip, statusChip, isWide } from "./ui.js";
 import { currentShiftKey, dhm, fmt, fmtDate, fmtDay, fromInput, greeting, local, ms, n0, n2, n4, nowIso, pct, toInput,
          monthName, dayName, iso } from "./util.js";
 import * as Sync from "./sync.js";
@@ -60,8 +60,13 @@ export function home(root, app) {
     root.append(card("Stoppages", rows(stops.map(([n, v], i) => ({ label: n, frac: v / mx, value: `${v.toFixed(1)} h`, color: colors[i] })), "No stoppages")));
     root.append(card("Daily loading (WMT)", bars(reps.slice(-8).map((x) => ({ label: fmtDay(x.survey_as_of), value: x.loaded_today_wmt || 0 })))));
   }
-  root.append(seasonCard(nom ? nom.season : local(Date.now()).y));
+  const season = seasonCard(nom ? nom.season : local(Date.now()).y);
+  season.classList.add("span2");
+  root.append(season);
   root.append(upcomingCard(app));
+  const dash = h("div", { class: "dash" }, ...root.childNodes);      // laptops: cards side by side
+  dash.firstChild?.classList.add("span-all");
+  root.append(dash);
 }
 
 const kv = (k, v) => h("div", {}, h("span", {}, k), h("b", {}, v));
@@ -88,7 +93,7 @@ function seasonCard(season) {
 function gantt(rs) {
   const NS = "http://www.w3.org/2000/svg";
   const mk = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
-  const W = 340, lab = 40, top = 16, rh = 16;
+  const W = isWide() ? 1000 : 340, lab = 40, top = 16, rh = 16;
   const H = top + rs.length * rh + 6;
   const m0 = local(Math.min(...rs.map((r) => r.a))), m1 = local(Math.max(...rs.map((r) => r.b)));
   const t0 = Date.UTC(m0.y, m0.m, 1) - 8 * 3600e3;
@@ -251,7 +256,7 @@ export function lct(root, app) {
     h("div", {}, h("div", { class: "muted" }, `${trips.length} trip(s) · truckloads`), h("div", { class: "mid" }, `${tl}`), h("div", { class: "muted" }, `CPC ${cpc} · MMO ${tl - cpc}`)),
     h("div", {}, h("div", { class: "muted" }, "Average cycle"), h("div", { class: "mid" }, cyc.length ? `${n2(cyc.reduce((a, b) => a + b, 0) / cyc.length)} h` : "–"))),
     h("button", { class: "btn small", style: "margin-top:8px", onclick: () => openReport(R.lctTripLog(nom)) }, "Trip log report")));
-  const list = h("div", { class: "list" });
+  const list = h("div", { class: "list cols" });
   for (const t of trips) {
     const m = M.tripMetrics(t);
     const next = M.TRIP_STEPS.find(([k]) => !t[k]);
@@ -548,7 +553,7 @@ export function approvals(root, app) {
     title: `${n.shipment_no} · ${S.get("craft", t.craft_id)?.name || "?"} ${t.trip_ticket_no}`, recs: [["lct_trip", t]] });
   if (approvals.tab === "shift") for (const w of S.live("work_shift").sort((a, b) => ms(b.starts_at) - ms(a.starts_at)).slice(0, 60))
     units.push({ kind: "Shift (M9/M10)", module: "M9", title: M.shiftLabel(w), recs: M.shiftRecords(w) });
-  const list = h("div", { class: "list" });
+  const list = h("div", { class: "list cols" });
   let shown = 0;
   for (const u of units) {
     const st = M.unitStatus(u.recs);
@@ -595,6 +600,11 @@ export async function more(root, app) {
     item("Sync issues", iss.length ? `${iss.length} change(s) refused by the server` : "None", () => app.go("issues")),
     item(document.documentElement.classList.contains("light") ? "Dark mode" : "Light mode", null, () => app.toggleTheme(), ""),
     item("Change password", "Needs signal", () => app.changePassword()),
+    item("Export backup", "Save this device's data and unsent changes to a file", () => app.exportBackup()),
+    item("Restore unsent changes", "From a backup file, e.g. after the browser data was cleared", () => {
+      const inp = h("input", { type: "file", accept: ".json,application/json", style: "display:none", onchange: () => { app.importBackup(inp.files[0]); inp.remove(); } });
+      document.body.append(inp); inp.click();
+    }),
     item("Sign out", "Your unsent changes stay on this phone", () => app.signOut(), ""));
   root.append(h("div", { class: "list menu" }, items));
   root.append(h("p", { class: "muted", style: "text-align:center;margin-top:18px" }, `CPC_SMD Mobile ${app.version} · device ${M.ctx.device}`));
