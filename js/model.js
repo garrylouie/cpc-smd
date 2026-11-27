@@ -83,7 +83,8 @@ export async function save(table, fields, existing = null) {
             device_id: ctx.device };
     action = fields.deleted_at ? "delete" : "update";
   } else {
-    row = { ...(DEFAULTS[table] || {}), ...fields, id: fields.id || uuid(), site_id: ctx.site_id, status: fields.status || "draft",
+    const imp = fields.nomination_id && S.get("nomination", fields.nomination_id)?.migrated;   // added to an imported shipment: locked like the rest
+    row = { ...(DEFAULTS[table] || {}), ...fields, id: fields.id || uuid(), site_id: ctx.site_id, status: imp ? "locked" : (fields.status || "draft"),
             row_version: 1, created_at: now, created_by: u, updated_at: now, updated_by: u, deleted_at: null, device_id: ctx.device };
     action = "insert";
   }
@@ -320,7 +321,15 @@ export function shiftRecords(ws) {
 }
 
 /** Encoders change drafts only; approvers may also change submitted/approved; nobody changes locked. */
-export const canChange = (row) => row.status === "draft" || (isApprover() && ["submitted", "approved"].includes(row.status));
+export const isAdmin = () => ctx.user?.role === "admin";
+/** part of the 2026 shipments brought in from the Excel workbooks */
+export const isImported = (row) => (!row ? false : "migrated" in row && "shipment_no" in row ? !!row.migrated
+  : !!(row.nomination_id && S.get("nomination", row.nomination_id)?.migrated));
+/** encoders change drafts; OM/RM also submitted/approved; nobody locked. Imported 2026 records: Admin only, directly. */
+export const canChange = (row) => (isImported(row) ? isAdmin()
+  : row.status === "draft" || (isApprover() && ["submitted", "approved"].includes(row.status)));
+/** may new records be added under this shipment? */
+export const canAddTo = (nom) => (isImported(nom) ? isAdmin() : nom.status !== "locked");
 
 export async function setStatus(records, next, reason = null) {
   const from = { submitted: ["draft"], approved: ["draft", "submitted"], locked: ["draft", "submitted", "approved"],

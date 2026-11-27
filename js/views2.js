@@ -16,7 +16,7 @@ const needNom = (root, app) => {
   root.append(card(null, h("p", { class: "empty" }, "Choose a shipment at the top first.")));
   return true;
 };
-const notEditable = (row) => toast(row.status === "locked" ? "This record is locked. Ask OM / RM to unlock it for correction."
+const notEditable = (row) => toast(M.isImported(row) ? "Imported 2026 records can only be changed by Admin." : row.status === "locked" ? "This record is locked. Ask OM / RM to unlock it for correction."
   : "This record is " + row.status + ". Ask the reviewer to return it to draft.", "bad");
 
 // ================================================================ reports: preview + files
@@ -84,7 +84,7 @@ export function noms(root, app) {
     list.append(h("div", { class: "item tap", onclick: () => nomSheet(app, n) },
       h("div", { class: "row1" }, h("span", { class: "t" }, M.nomShort(n)), chip(cap(n.state))),
       h("div", { class: "muted" }, [n.eta ? `ETA ${fmt(n.eta)}` : null, `${n0(M.cargoQty(n))} WMT`, n.voyage_no ? `Voy ${n.voyage_no}` : null].filter(Boolean).join(" · ")),
-      h("div", {}, statusChip(n.status), n.migrated ? [" ", chip("2026 import")] : null)));
+      h("div", {}, statusChip(n.status), n.migrated ? [" ", chip(M.isAdmin() ? "2026 · Admin can edit" : "2026 · Admin edits only")] : null)));
   }
   if (!list.childNodes.length) list.append(h("div", { class: "empty" }, `No nominations for ${noms.season}.`));
   root.append(list);
@@ -173,7 +173,7 @@ export function survey(root, app) {
   }
   if (!reps.length) list.append(h("div", { class: "empty" }, "No draft survey reports yet."));
   root.append(list);
-  if (M.canEdit("M2") && M.canChange(nom)) root.append(h("button", { class: "fab", "aria-label": "New report", onclick: () => editSurvey(app, nom, null) }, "+"));
+  if (M.canEdit("M2") && M.canAddTo(nom)) root.append(h("button", { class: "fab", "aria-label": "New report", onclick: () => editSurvey(app, nom, null) }, "+"));
 }
 
 const surveyFields = () => [
@@ -236,7 +236,9 @@ const REPORTS = [
   ["update", "Laytime Update", "Daily report per draft survey"], ["comp", "Laytime Computation", "Time sheet and despatch / demurrage"],
   ["draft", "Daily Draft Survey Tonnage", "All draft survey reports of a shipment"], ["desp", "Despatch Worksheet", "All completed shipments of a season"],
   ["lct", "LCT / TnB Movements", "Trip log with cycle times"], ["turn", "Shift Turnover Report", "Per shift and work area"],
-  ["att", "Shift Attendance", "Per shift, with signature column"], ["assess", "Vessel Assessment", "Past shipments of a vessel"]];
+  ["att", "Shift Attendance", "Per shift, with signature column"], ["assess", "Vessel Assessment", "Past shipments of a vessel"],
+  ["vessels", "Vessel List", "All vessels on record: particulars, gear, shipments"],
+  ["summary", "Completed Shipments Summary", "Loading performance, laytime, despatch / demurrage, rates"]];
 
 export function reports(root, app) {
   root.append(card(null, h("div", { class: "muted" }, "A4 PDF and Excel, the same layout as the laptops. Records that are not approved print “DRAFT – NOT APPROVED”. Files are made on this phone – no signal needed.")));
@@ -265,13 +267,22 @@ async function reportParams(app, kind, title) {
     fields = [{ k: "date", label: "Shift date", type: "date", req: true, dflt: k.date },
       { k: "code", label: "Shift", type: "choice", req: true, opts: [["day", "Day 0700-1900"], ["night", "Night 1900-0700"]], dflt: k.code }];
     if (kind === "turn") fields.push({ k: "area", label: "Vessel / work area", type: "choice", opts: nomOpts, dflt: cur, hint: "Blank = port / causeway" });
+  } else if (kind === "summary") {
+    const seasons = [...new Set(noms.map((n) => n.season))].sort((a, b) => b - a);
+    fields = [{ k: "season", label: "Season", type: "choice", req: true, opts: [...seasons.map((x) => [String(x), String(x)]), ["all", "All seasons"]],
+      dflt: String(app.curSeason ? app.curSeason() : seasons[0]) }];
+  } else if (kind === "vessels") {
+    fields = [];
   } else if (kind === "assess") {
     const vs = S.live("vessel").sort((a, b) => a.name.localeCompare(b.name));
     fields = [{ k: "v", label: "Vessel", type: "choice", req: true, opts: vs.map((v) => [v.id, `${v.name} (IMO ${v.imo_no})`]), dflt: M.vesselOf(app.nom())?.id || vs[0]?.id }];
   }
-  const res = await formSheet(title, fields, {}, { okLabel: "Show report" });
-  if (!res || res.action !== "ok") return;
-  const x = res.values;
+  let x = {};
+  if (fields.length) {
+    const res = await formSheet(title, fields, {}, { okLabel: "Show report" });
+    if (!res || res.action !== "ok") return;
+    x = res.values;
+  }
   let rep;
   if (kind === "update") { const r = S.get("draft_survey_report", x.rep); rep = R.laytimeUpdate(S.get("nomination", r.nomination_id), r); }
   if (kind === "comp") rep = R.laytimeComputation(S.get("nomination", x.nom));
@@ -279,6 +290,8 @@ async function reportParams(app, kind, title) {
   if (kind === "lct") rep = R.lctTripLog(S.get("nomination", x.nom));
   if (kind === "desp") rep = R.despatchWorksheet(Number(x.season), x.fx || null);
   if (kind === "assess") rep = R.vesselAssessment(S.get("vessel", x.v));
+  if (kind === "vessels") rep = R.vesselList();
+  if (kind === "summary") rep = R.shipmentSummary(x.season === "all" ? null : Number(x.season));
   if (kind === "turn" || kind === "att") {
     const ws = M.findShift(x.date, x.code);
     if (!ws) return toast("Nothing recorded for that shift", "bad");

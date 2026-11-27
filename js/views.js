@@ -60,7 +60,7 @@ export function home(root, app) {
     root.append(card("Stoppages", rows(stops.map(([n, v], i) => ({ label: n, frac: v / mx, value: `${v.toFixed(1)} h`, color: colors[i] })), "No stoppages")));
     root.append(card("Daily loading (WMT)", bars(reps.slice(-8).map((x) => ({ label: fmtDay(x.survey_as_of), value: x.loaded_today_wmt || 0 })))));
   }
-  const season = seasonCard(nom ? nom.season : local(Date.now()).y);
+  const season = seasonCard(app.curSeason());
   season.classList.add("span2");
   root.append(season);
   root.append(upcomingCard(app));
@@ -165,7 +165,7 @@ export function sof(root, app) {
   }
   if (!evs.length) list.append(h("div", { class: "empty" }, "No events yet."));
   root.append(list);
-  if (M.canEdit("M1") && nom.status !== "locked") root.append(h("button", { class: "fab", "aria-label": "New event", onclick: () => eventSheet(app, nom) }, "+"));
+  if (M.canEdit("M1") && M.canAddTo(nom)) root.append(h("button", { class: "fab", "aria-label": "New event", onclick: () => eventSheet(app, nom) }, "+"));
 }
 
 async function eventSheet(app, nom, e = null) {
@@ -268,7 +268,7 @@ export function lct(root, app) {
   }
   if (!trips.length) list.append(h("div", { class: "empty" }, "No LCT / barge trips yet."));
   root.append(list);
-  if (M.canEdit("M3")) root.append(h("button", { class: "fab", "aria-label": "New trip", onclick: () => newTrip(app, nom) }, "+"));
+  if (M.canEdit("M3") && M.canAddTo(nom)) root.append(h("button", { class: "fab", "aria-label": "New trip", onclick: () => newTrip(app, nom) }, "+"));
 }
 
 async function newTrip(app, nom) {
@@ -369,7 +369,7 @@ export function anchorage(root, app) {
   const pts = S.live("anchorage_point").filter((p) => p.active !== false).sort((a, b) => a.point_no - b.point_no);
   root.append(card("Current position", pos ? h("div", {}, h("div", { class: "big" }, M.pointLabel(S.get("anchorage_point", pos.anchorage_point_id))),
     h("div", { class: "muted" }, `since ${fmt(pos.anchored_at)}`)) : h("div", { class: "empty" }, "Not recorded yet.")));
-  if (M.canEdit("M8")) {
+  if (M.canEdit("M8") && M.canAddTo(nom)) {
     root.append(h("div", { class: "inrow" },
       h("button", { class: "btn", onclick: () => posSheet(app, nom, pts, null) }, "Record arrival"),
       h("button", { class: "btn primary", disabled: !pos, onclick: () => posSheet(app, nom, pts, pos) }, "Record shifting")));

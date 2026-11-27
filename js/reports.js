@@ -290,5 +290,84 @@ export function vesselAssessment(v) {
     stem: `Vessel_Assessment_${v.imo_no}` };
 }
 
+// --------------------------------------------------------------- vessel list (all vessels on record)
+export function vesselList() {
+  const noms = S.live("nomination");
+  const vs = S.live("vessel").sort((a, b) => a.name.localeCompare(b.name));
+  const f1 = (x) => (x == null ? null : Number(x));
+  const rows = vs.map((v, i) => {
+    const ns = noms.filter((n) => n.vessel_id === v.id).sort((a, b) => (a.season - b.season) || String(a.shipment_no).localeCompare(b.shipment_no));
+    const done = ns.filter((n) => M.laytimeWindow(n, M.eventsFor(n.id))[1] != null);
+    return [i + 1, v.name, M.imoValid(v.imo_no) ? v.imo_no : "not recorded", v.vessel_type || "", v.flag || "", v.year_built ?? null,
+      f1(v.dwt_mt), f1(v.summer_draft_m), f1(v.loa_m), f1(v.beam_m), v.holds != null || v.hatches != null ? `${v.holds ?? "–"} / ${v.hatches ?? "–"}` : "",
+      v.cranes_no != null ? `${v.cranes_no} × ${v.crane_swl_t ?? "–"} t` : "", v.grabs_no != null ? `${v.grabs_no} × ${v.grab_cbm ?? "–"} m³` : "",
+      ns.length, done.length, ns.map((n) => `${n.shipment_no}/${String(n.season).slice(2)}`).join(", ")];
+  });
+  const t = Table(null, [Col("No.", 4, "int", "center"), Col("Vessel", 16), Col("IMO", 8), Col("Type", 10), Col("Flag", 8), Col("Built", 5, "int", "center"),
+    Col("DWT (MT)", 8, "n0"), Col("Summer draft (m)", 7, "n2"), Col("LOA (m)", 6, "n2"), Col("Beam (m)", 6, "n2"), Col("Holds / hatches", 7, "text", "center"),
+    Col("Cranes", 9, "text", "center"), Col("Grabs", 9, "text", "center"), Col("Shipments", 6, "int", "center"), Col("Completed", 6, "int", "center"),
+    Col("Shipment nos.", 16)], rows, ["", `${rows.length} vessels`, "", "", "", null, null, null, null, null, "", "", "",
+    psum(rows.map((r) => r[13])), psum(rows.map((r) => r[14])), ""]);
+  return { title: "Vessel List", subtitle: `Vessels on record as of ${shortDT(Date.now())}`, landscape: true,
+    blocks: [t, "Shipment nos. are shown as SHxx/yy (season). IMO 'not recorded' = placeholder from the 2026 import – enter the real IMO in the nomination."],
+    signatories: signatories(), status: "draft", stem: "Vessel_List" };
+}
+
+// ------------------------------------------------- completed shipments: loading performance and laytime
+export function shipmentSummary(season = null) {
+  const noms = S.live("nomination").filter((n) => season == null || n.season === season)
+    .sort((a, b) => (a.season - b.season) || String(a.shipment_no).localeCompare(b.shipment_no));
+  const perf = [], lay = [];
+  const T = { qty: 0, used: 0, saved: 0, lost: 0, desp: 0, dem: 0, net: 0, loadDays: 0, wx: 0, oth: 0, tl: 0, qtyLoad: 0, qtyTl: 0 };
+  let k = 0;
+  const statuses = [];
+  for (const n of noms) {
+    const ev = M.eventsFor(n.id);
+    const [start, end] = M.laytimeWindow(n, ev);
+    if (end == null) continue;
+    k++;
+    const r = M.laytimeFor(n);
+    const qty = M.cargoQty(n) || 0;
+    const stop = (c) => (r.hoursByCategory[c] || 0) - (r.countedHoursByCategory[c] || 0);
+    const wx = psum(["rain", "swell", "rain_swell"].map(stop));
+    const all = psum(Object.keys(r.hoursByCategory).map(stop));
+    const cl = M.milestoneTime(ev, "commenced_loading"), co = M.milestoneTime(ev, "completed_loading");
+    const loadDays = cl != null && co != null ? (co - cl) / 864e5 : null;
+    const reps = M.reportsFor(n.id);
+    const tl = psum(reps.map((x) => x.truckloads_today || 0)) || psum(M.tripsFor(n.id).map(M.tlTotal));
+    const net = r.despatchUsd - r.demurrageUsd;
+    const no = season == null ? `${n.shipment_no}/${String(n.season).slice(2)}` : n.shipment_no;
+    perf.push([no, vname(n), n.voyage_no || "", n.buyer || "", L(M.milestoneTime(ev, "arrival_pilot_station")), L(M.milestoneTime(ev, "nor2_tendered")),
+      L(cl), L(co), qty, n.bl_qty_wmt ? "BL" : "Plan", loadDays, loadDays ? qty / loadDays : null, r.usedDays ? qty / r.usedDays : null,
+      n.cp_load_rate_wmt_day, wx, all - wx, tl || null, tl ? qty / tl : null]);
+    lay.push([no, vname(n), L(start), L(end), r.allowedDays, r.usedDays, r.savedDays, r.lostDays, dhm(r.savedDays > 0 ? r.savedDays : -r.lostDays),
+      n.dem_rate_usd_day, n.dem_rate_usd_day * n.despatch_pct, n.can_test_factor, r.despatchUsd, r.demurrageUsd, net, title(n.status)]);
+    statuses.push(n.status);
+    T.qty += qty; T.used += r.usedDays; T.saved += r.savedDays; T.lost += r.lostDays; T.desp += r.despatchUsd; T.dem += r.demurrageUsd;
+    T.net += net; T.loadDays += loadDays || 0; T.wx += wx; T.oth += all - wx; T.tl += tl || 0;
+    if (loadDays) T.qtyLoad += qty;                    // averages only over shipments that have the figure
+    if (tl) T.qtyTl += qty;
+  }
+  const scope = season == null ? "All seasons" : `Season ${season}`;
+  const tPerf = Table("LOADING PERFORMANCE", [Col("Shipment", 7), Col("Vessel", 14), Col("Voyage", 6), Col("Buyer", 9), Col("Arrived pilot stn", 10, "dt"),
+    Col("NOR 2 tendered", 10, "dt"), Col("Commenced loading", 10, "dt"), Col("Completed loading", 10, "dt"), Col("Cargo (WMT)", 8, "n0"), Col("Basis", 4, "text", "center"),
+    Col("Loading days", 6, "n2"), Col("Gross rate WMT/d", 8, "n0"), Col("Rate on laytime WMT/d", 8, "n0"), Col("C/P rate WMT/d", 7, "n0"),
+    Col("Weather stop h", 7, "n1"), Col("Other stop h", 7, "n1"), Col("Truck-loads", 6, "n0"), Col("WMT / TL", 6, "n2")], perf,
+    ["TOTAL", `${k} shipment(s)`, "", "", null, null, null, null, T.qty, "", T.loadDays, T.loadDays ? T.qtyLoad / T.loadDays : null, T.used ? T.qty / T.used : null,
+      null, T.wx, T.oth, T.tl || null, T.tl ? T.qtyTl / T.tl : null],
+    "Gross rate = cargo ÷ (completed − commenced loading). Rate on laytime = cargo ÷ laytime used. Stoppage hours are the non-counting part of each category. " +
+    "Total-row rates average only the shipments that have the figure.");
+  const tLay = Table("LAYTIME, DESPATCH & DEMURRAGE", [Col("Shipment", 7), Col("Vessel", 14), Col("Laytime commenced", 10, "dt"), Col("Laytime completed", 10, "dt"),
+    Col("Allowed (d)", 7, "n4"), Col("Used (d)", 7, "n4"), Col("Saved (d)", 7, "n4"), Col("Lost (d)", 7, "n4"), Col("Saved / lost d hh:mm", 9, "text", "center"),
+    Col("Dem rate USD/d", 7, "n0"), Col("Desp rate USD/d", 7, "n0"), Col("Can test", 5, "pct"), Col("Despatch USD", 9, "n2"), Col("Demurrage USD", 9, "n2"),
+    Col("Net USD", 9, "n2"), Col("Status", 6)], lay,
+    ["TOTAL", "", null, null, null, T.used, T.saved, T.lost, "", null, null, null, T.desp, T.dem, T.net, ""],
+    "Despatch = 50% of the demurrage rate × all time saved. No deductions after laytime expiry.");
+  return { title: "Completed Shipments Summary", subtitle: scope, landscape: true,
+    blocks: k ? [tPerf, tLay] : [`No completed shipments in ${scope.toLowerCase()}.`], signatories: signatories(),
+    status: statuses.length && statuses.every((x) => ["approved", "locked"].includes(x)) ? "approved" : "draft",
+    stem: season == null ? "Completed_Shipments_All" : `${season}_Completed_Shipments` };
+}
+
 export const watermark = (rep) => (["approved", "locked"].includes(rep.status) ? "" : "DRAFT – NOT APPROVED");
 export { Lt };

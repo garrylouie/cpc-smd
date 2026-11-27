@@ -8,7 +8,7 @@ import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser,
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const ROUTES = {
   home: ["Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
@@ -38,7 +38,24 @@ const app = {
   nomId: localStorage.getItem("cpc_smd_nom") || null,
   route: "home",
   nom() { return this.nomId ? S.get("nomination", this.nomId) : null; },
-  pick(id) { this.nomId = id; localStorage.setItem("cpc_smd_nom", id || ""); render(); },
+  season: Number(localStorage.getItem("cpc_smd_season")) || null,
+  seasons() { return [...new Set([new Date(Date.now() + 8 * 3600e3).getUTCFullYear(), ...M.nominations().map((n) => n.season)])].sort((a, b) => b - a); },
+  curSeason() { return this.season || this.nom()?.season || this.seasons()[0]; },
+  pickSeason(y) {
+    this.season = y; localStorage.setItem("cpc_smd_season", String(y));
+    if (this.nom()?.season !== y) {                       // jump to the shipment loading now in that season, else its latest
+      const ns = M.nominations().filter((n) => n.season === y);
+      this.nomId = (ns.find((n) => n.state === "loading") || ns[0])?.id || null;
+      localStorage.setItem("cpc_smd_nom", this.nomId || "");
+    }
+    render();
+  },
+  pick(id) {
+    this.nomId = id; localStorage.setItem("cpc_smd_nom", id || "");
+    const n = this.nom();
+    if (n && this.season && n.season !== this.season) { this.season = n.season; localStorage.setItem("cpc_smd_season", String(n.season)); }
+    render();
+  },
   go(r) { location.hash = r; },
   refresh(changed = false) { render(); if (changed) scheduleSync(); },
   syncNow: (loud) => doSync(loud),
@@ -322,12 +339,16 @@ function paintPicker() {
   const box = document.getElementById("picker");
   box.innerHTML = "";
   if (!["home", "sof", "lct", "anchorage", "shift", "survey"].includes(app.route)) return;
-  const noms = M.nominations();
+  const season = app.curSeason();
+  const noms = M.nominations().filter((n) => n.season === season);
+  const y = h("select", { "aria-label": "Season", class: "season", onchange: () => app.pickSeason(Number(y.value)) },
+    app.seasons().map((x) => h("option", { value: String(x) }, `Season ${x}`)));
+  y.value = String(season);
   const s = h("select", { "aria-label": "Shipment", onchange: () => app.pick(s.value || null) },
-    h("option", { value: "" }, "— choose shipment —"),
+    h("option", { value: "" }, noms.length ? "— choose shipment —" : `— no shipments in ${season} —`),
     noms.map((n) => h("option", { value: n.id }, M.nomLabel(n))));
   s.value = app.nomId || "";
-  box.append(s);
+  box.append(y, s);
 }
 
 let rendering = false;
@@ -336,8 +357,9 @@ async function render() {
   rendering = true;
   try {
     if (app.nomId && !S.get("nomination", app.nomId)) app.nomId = null;
-    if (!app.nomId) {                        // default: the shipment loading now, else the latest
-      const n = M.nominations().find((x) => x.state === "loading") || M.nominations()[0];
+    if (!app.nomId) {                        // default: the shipment loading now, else the latest (in the chosen season)
+      const pool = app.season ? M.nominations().filter((x) => x.season === app.season) : M.nominations();
+      const n = pool.find((x) => x.state === "loading") || pool[0];
       if (n) app.nomId = n.id;
     }
     if (navRoutes().join() !== navKey) { navKey = navRoutes().join(); document.getElementById("nav").replaceWith(nav()); }   // role changed
