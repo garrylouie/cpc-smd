@@ -1,6 +1,6 @@
 // Offline app shell: the app's own files are cached; server calls always go to the network
 // (data lives in IndexedDB, so the app works with no signal).
-const CACHE = "cpc-din-v2.2.0";
+const CACHE = "cpc-din-v2.3.0";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./css/app.css", "./js/app.js", "./js/views.js", "./js/model.js",
   "./js/sync.js", "./js/store.js", "./js/cloud.js", "./js/laytime.js", "./js/util.js", "./js/ui.js", "./js/views2.js",
   "./js/forms.js", "./js/reports.js", "./js/rwriter.js", "./lib/jspdf.umd.min.js", "./lib/jspdf.plugin.autotable.min.js",

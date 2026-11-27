@@ -8,14 +8,14 @@ import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser,
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.2.0";
+const VERSION = "2.3.0";
 const ROUTES = {
-  home: ["Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
+  summary: ["Dashboard summary", V.summary], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
   issues: ["Sync issues", V.issues], noms: ["Nominations", V2.noms], survey: ["Draft survey", V2.survey],
   reports: ["Reports", V2.reports], master: ["Master data", V2.master], users: ["Users & roles", V2.users], audit: ["Audit trail", V2.audit],
 };
-const ICONS = { home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+const ICONS = { summary: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
   lct: "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5", shift: "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6",
   survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
   approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
@@ -23,6 +23,20 @@ const LABEL = { sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: 
 const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: ["LCT / barge trips (M3)", "Trip tickets and cycle times"],
   shift: ["Shift attendance & turnover (M9/M10)", "Per shift"], survey: ["Draft survey / daily update (M2)", "Daily reports and laytime update"],
   noms: ["Nominations (M0)", "Vessels, ETA, cargo and commercial terms"] };
+/** department dashboards other than SMD: route d_<code> */
+const DEPT_ROUTE = /^d_([A-Z]{3})$/;
+const routeOk = (r) => !!ROUTES[r] || (DEPT_ROUTE.test(r) && V.myDepts().some((d) => d.code === r.slice(2)));
+const routeTitle = (r) => ROUTES[r]?.[0] || `${S.get("department", r.slice(2))?.name || r.slice(2)} Dashboard`;
+const routeView = (r) => ROUTES[r]?.[1] || ((root, a) => V.deptHome(root, a, r.slice(2)));
+/** which department a screen belongs to (sidebar opens that department) */
+const SMD_ROUTES = ["home", "noms", "sof", "survey", "lct", "anchorage", "shift", "reports"];
+const deptOfRoute = (r) => (SMD_ROUTES.includes(r) ? "SMD" : DEPT_ROUTE.test(r) ? r.slice(2) : null);
+/** first screen: the summary for people in several departments, else their department's dashboard */
+function homeRoute() {
+  const ds = V.myDepts();
+  if (ds.length !== 1) return "summary";
+  return ds[0].code === "SMD" ? "home" : `d_${ds[0].code}`;
+}
 /** bottom bar per role: Home, three most-used screens of this role, More */
 function navRoutes() {
   const mods = [["sof", ["M1"]], ["lct", ["M3"]], ["survey", ["M2"]], ["shift", ["M9", "M10"]], ["noms", ["M0"]]];
@@ -30,7 +44,9 @@ function navRoutes() {
   for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
   for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
   cand.push("reports");
-  return ["home", ...cand.slice(0, 3), "more"];
+  const first = homeRoute();
+  if (first === "summary" && M.inDept("SMD")) cand.unshift("home");        // SMD dashboard next to the summary
+  return [first, ...cand.filter((r) => M.inDept("SMD") || r === "approvals").slice(0, 3), "more"];
 }
 
 const app = {
@@ -88,7 +104,7 @@ async function boot() {
   window.addEventListener("resize", () => { if (isWide() !== wasWide) { wasWide = isWide(); render(); } });
   window.addEventListener("online", () => { M.ctx.online = true; doSync(false); paintTop(); });
   window.addEventListener("offline", () => { M.ctx.online = false; paintTop(); });
-  window.addEventListener("hashchange", () => { app.route = (location.hash || "#home").slice(1); render(); });
+  window.addEventListener("hashchange", () => { const r = (location.hash || "").slice(1); app.route = routeOk(r) ? r : homeRoute(); render(); });
   const off = offlineUser();
   const me = off && S.get("app_user", off.user_id);
   if (M.ctx.cloud.session && me && me.active) return start(me);
@@ -98,8 +114,8 @@ async function boot() {
 function start(user) {
   M.ctx.user = user;
   M.ctx.site_id = user.site_id;
-  app.route = (location.hash || "#home").slice(1);
-  if (!ROUTES[app.route]) app.route = "home";
+  app.route = (location.hash || "").slice(1);
+  if (!routeOk(app.route)) app.route = homeRoute();
   document.body.innerHTML = "";
   document.body.append(h("aside", { class: "side", id: "side" }), h("header", { class: "top", id: "top" }),
     h("div", { class: "picker", id: "picker" }), h("main", { id: "main" }), nav());
@@ -229,15 +245,40 @@ async function doSync(loud) {
 }
 
 // ------------------------------------------------------------------ laptop sidebar (wide screens)
-const SIDE = () => [
-  ["Overview", [["home", "Dashboard", "M7", true]]],
-  ["Shipment", [["noms", "Nominations", "M0", M.canSee("M0")], ["sof", "SOF events & laytime", "M1", M.canSee("M1")],
+/** the screens (tabs) of each department; departments not yet live have their dashboard only */
+const DEPT_TABS = {
+  SMD: () => [["home", "Dashboard", "M7", true], ["noms", "Nominations", "M0", M.canSee("M0")], ["sof", "SOF events & laytime", "M1", M.canSee("M1")],
     ["survey", "Draft survey / daily update", "M2", M.canSee("M2")], ["lct", "LCT / barge trips", "M3", M.canSee("M3")],
-    ["anchorage", "Anchorage & shifting", "M8", M.canSee("M8")]]],
-  ["Shift", [["shift", "Attendance & turnover", "M9", M.canSee("M9") || M.canSee("M10")]]],
-  ["Output", [["reports", "Reports (PDF / Excel)", "", true]]],
-  ["Admin", [["approvals", "Approvals", "", true], ["master", "Master data", "", true], ["users", "Users & roles", "", M.canManage() || M.isApprover()],
-    ["issues", "Sync issues", "", true], ["audit", "Audit trail", "", M.seesAudit()]]]];
+    ["anchorage", "Anchorage & shifting", "M8", M.canSee("M8")], ["shift", "Attendance & turnover", "M9", M.canSee("M9") || M.canSee("M10")],
+    ["reports", "Reports (PDF / Excel)", "", true]],
+};
+const deptTabs = (code) => (DEPT_TABS[code] ? DEPT_TABS[code]() : [[`d_${code}`, "Dashboard", "", true]]).filter((t) => t[3]);
+const ADMIN = () => [["approvals", "Approvals", "", true], ["master", "Master data", "", true], ["users", "Users & roles", "", M.canManage() || M.isApprover()],
+  ["issues", "Sync issues", "", true], ["audit", "Audit trail", "", M.seesAudit()]].filter((t) => t[3]);
+let openDepts = (() => { try { return new Set(JSON.parse(localStorage.getItem("cpc_open_depts") || "[]")); } catch { return new Set(); } })();
+function toggleDept(code) {
+  openDepts.has(code) ? openDepts.delete(code) : openDepts.add(code);
+  try { localStorage.setItem("cpc_open_depts", JSON.stringify([...openDepts])); } catch { /* storage off */ }
+  paintSide();
+}
+const sideBtn = ([r, label, code], cls = "") => h("button", { class: `${cls} ${app.route === r ? "on" : ""}`.trim(), title: label, "data-r": r,
+  onclick: () => app.go(r) }, h("span", { class: code ? "code" : "code abbr" }, code || label.slice(0, 2)), h("span", { class: "lbl" }, label));
+function sideNav() {
+  const out = [h("div", { class: "sec" }, "Overview"), sideBtn(["summary", "Dashboard summary", "Σ"])];
+  const here = deptOfRoute(app.route);
+  let div = null;
+  for (const d of V.myDepts()) {
+    if (d.division !== div) { div = d.division; out.push(h("div", { class: "sec" }, div)); }
+    const open = openDepts.has(d.code);
+    out.push(h("button", { class: `dept ${here === d.code ? "here" : ""} ${open ? "open" : ""}`.trim(), title: d.name, "data-dept": d.code,
+      onclick: () => toggleDept(d.code) },
+      h("span", { class: "code" }, d.code), h("span", { class: "lbl" }, d.name), h("span", { class: "lbl chev" }, open ? "▾" : "▸")));
+    if (open) out.push(h("div", { class: "tabs" }, deptTabs(d.code).map((t) => sideBtn(t, "sub"))));
+  }
+  const adm = ADMIN();
+  if (adm.length) out.push(h("div", { class: "sec" }, "Admin"), adm.map((t) => sideBtn(t)));
+  return out;
+}
 
 function paintSide() {
   const side = document.getElementById("side");
@@ -251,11 +292,7 @@ function paintSide() {
     h("button", { class: "collapse", title: "Narrow / widen menu", onclick: () => {
       const n = document.body.classList.toggle("narrow"); localStorage.setItem("cpc_smd_side", n ? "narrow" : "wide");
     } }, "«"),
-    h("nav", { class: "sidenav" }, SIDE().map(([sec, items]) => {
-      const vis = items.filter((i) => i[3]);
-      return vis.length ? [h("div", { class: "sec" }, sec), vis.map(([r, label, code]) => h("button", { class: app.route === r ? "on" : "", title: label,
-        onclick: () => app.go(r) }, h("span", { class: code ? "code" : "code abbr" }, code || label.slice(0, 2)), h("span", { class: "lbl" }, label)))] : null;
-    })),
+    h("nav", { class: "sidenav" }, sideNav()),
     h("button", { class: "me", onclick: () => accountMenu() }, h("span", { class: "av" }, ini),
       h("span", { class: "who" }, h("b", {}, u.full_name || ""), h("span", {}, M.roleName(u.role))), h("span", { class: "lbl" }, "▾")),
     h("div", { class: "ver" }, `v${VERSION} · CPC Dinagat Operations`));
@@ -307,8 +344,9 @@ let navKey = "";
 function nav() {
   const NS = "http://www.w3.org/2000/svg";
   return h("nav", { class: "nav", id: "nav" }, navRoutes().map((r) => {
-    const label = r === "home" ? "Home" : r === "more" ? "More" : LABEL[r];
-    const d = ICONS[r];
+    const label = r === "summary" ? "Summary" : r === "home" ? (homeRoute() === "home" ? "Home" : "SMD") : r === "more" ? "More"
+      : DEPT_ROUTE.test(r) ? "Home" : LABEL[r];
+    const d = ICONS[r] || ICONS.home;
     const s = document.createElementNS(NS, "svg");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
     s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
@@ -328,7 +366,7 @@ async function paintTop(state) {
   const label = state === "syncing" ? "Syncing…" : !navigator.onLine ? `Offline${pend ? " · " + pend : ""}` : pend ? `${pend} to send` : "Synced";
   top.innerHTML = "";
   top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
-    h("div", { class: "tt" }, h("h1", {}, ROUTES[app.route][0]), h("div", { class: "sub" }, app.nom() ? M.nomLabel(app.nom()) : "CPC-DIN")),
+    h("div", { class: "tt" }, h("h1", {}, routeTitle(app.route)), h("div", { class: "sub" }, app.nom() && SMD_ROUTES.includes(app.route) ? M.nomLabel(app.nom()) : "CPC Dinagat Operations")),
     h("button", { class: "syncbtn", onclick: () => doSync(true) }, h("span", { class: `dot ${cls}` }), label));
   document.getElementById("stale")?.remove();
   if (stale) top.after(h("div", { class: "banner stale", id: "stale" }, `${pend} change(s) not sent for over 12 hours. Connect to signal and press Sync, `,
@@ -338,7 +376,7 @@ async function paintTop(state) {
 function paintPicker() {
   const box = document.getElementById("picker");
   box.innerHTML = "";
-  if (!["home", "sof", "lct", "anchorage", "shift", "survey"].includes(app.route)) return;
+  if (!["home", "sof", "lct", "anchorage", "shift", "survey"].includes(app.route)) return;    // SMD screens
   const season = app.curSeason();
   const noms = M.nominations().filter((n) => n.season === season);
   const y = h("select", { "aria-label": "Season", class: "season", onchange: () => app.pickSeason(Number(y.value)) },
@@ -351,7 +389,7 @@ function paintPicker() {
   box.append(y, s);
 }
 
-let rendering = false;
+let rendering = false, lastRoute = null;
 async function render() {
   if (!M.ctx.user || !document.getElementById("main") || rendering) return;
   rendering = true;
@@ -368,10 +406,13 @@ async function render() {
       (b.dataset.r === "more" && !inNav.includes(app.route)));
     await paintTop();
     paintPicker();
+    const dep = deptOfRoute(app.route);
+    if (dep && app.route !== lastRoute) openDepts.add(dep);                // opening a screen opens its department in the sidebar
+    lastRoute = app.route;
     paintSide();
     const main = document.getElementById("main");
     const fresh = h("div", {});
-    await ROUTES[app.route][1](fresh, app);
+    await routeView(app.route)(fresh, app);
     main.replaceChildren(...fresh.childNodes);
     for (const f of document.querySelectorAll("body > .fab")) f.remove();
     for (const f of main.querySelectorAll(".fab")) document.body.append(f);

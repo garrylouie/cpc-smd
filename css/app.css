@@ -267,3 +267,16 @@ table.mini th:first-child, table.mini td:first-child { text-align: left; }
 .meter > div { height: 100%; background: var(--good); } .meter > div.warn { background: var(--amber); } .meter > div.bad { background: var(--bad); }
 table.access { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.access td { padding: 4px 4px; border-bottom: 1px solid var(--track); } table.access select { min-height: 34px; padding: 4px 6px; }
+/* v2.3: departments in the sidebar, each with its own tabs; dashboard summary */
+@media (min-width: 1024px) {
+  .sidenav button.dept { font-weight: 600; } .sidenav button.dept .chev { margin-left: auto; color: var(--muted); font-size: 11px; }
+  .sidenav button.dept.here .code { color: #cfe0ff; }
+  .sidenav .tabs { margin: 0 0 6px 14px; border-left: 1px solid var(--track); padding-left: 4px; }
+  .sidenav .tabs button.sub { padding-top: 7px; padding-bottom: 7px; font-size: 13.5px; }
+  body.narrow .sidenav .tabs { margin-left: 0; border-left: 0; padding-left: 0; }
+}
+
+.sumbar { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; } .sumbar select { width: auto; min-width: 110px; flex: 0 0 auto; }
+.meterrow { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.kv.kpis { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px 18px; }
+.kv div b span { display: inline; font-size: inherit; }

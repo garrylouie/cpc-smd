@@ -40,7 +40,7 @@ function storageCard(root) {
     if (!u) throw new Error("no data");
     const line = (label, used, lim) => {
       const f = lim ? used / lim : 0;
-      return h("div", {}, h("div", { class: "row1" }, h("span", {}, label), h("b", {}, `${(used / 1048576).toFixed(1)} MB of ${(lim / 1048576).toFixed(0)} MB · ${pct(f)}`)),
+      return h("div", {}, h("div", { class: "meterrow" }, h("span", {}, label), h("b", {}, `${(used / 1048576).toFixed(1)} MB of ${(lim / 1048576).toFixed(0)} MB · ${pct(f)}`)),
         h("div", { class: "meter" }, h("div", { class: f >= 0.9 ? "bad" : f >= 0.7 ? "warn" : "", style: `width:${Math.min(100, f * 100).toFixed(1)}%` })));
     };
     const warn = u.db_bytes / u.db_limit >= 0.7 || u.file_bytes / u.file_limit >= 0.7;
@@ -49,16 +49,80 @@ function storageCard(root) {
   }).catch(() => { box.querySelector(".muted").textContent = "Needs signal to check storage."; });
 }
 
-export function home(root, app) {
-  const ds = myDepts(), dept = curDept();
-  if (ds.length > 1) root.append(h("div", { class: "chips span-all" }, ds.map((d) => h("button", { class: d.code === dept?.code ? "on" : "", title: d.name,
-    onclick: () => { try { localStorage.setItem("cpc_dept", d.code); } catch { /* storage off */ } app.refresh(); } }, d.code))));
-  if (M.canManage() && navigator.onLine && M.ctx.cloud) storageCard(root);
-  if (dept && dept.code !== "SMD") {
-    root.append(card(`${dept.name} (${dept.code})`, h("div", { class: "muted" }, `${dept.division}. This department's dashboard comes next in the rollout, in the order of TO CPC-DIN-ORM-001. Its KPIs will follow the department SOP §7.0.`)));
-    return;
+/** dashboard of a department not yet live: what it will show */
+export function deptHome(root, app, code) {
+  const d = S.get("department", code);
+  root.append(card(`${d?.name || code} (${code})`, h("div", { class: "muted" },
+    `${d?.division || ""}. This department's dashboard and screens come next in the rollout, in the order of TO CPC-DIN-ORM-001. Its KPIs will follow the department SOP §7.0.`)));
+}
+
+/** year-to-date figures of Shipping and Marine for one year (season = calendar year) */
+export function smdYtd(year) {
+  const today = Date.now();
+  const noms = S.live("nomination").filter((n) => n.season === year);
+  let done = 0, active = 0, qty = 0, used = 0, desp = 0, dem = 0;
+  const byMonth = Array(12).fill(0);
+  for (const n of noms) {
+    const [a, b] = M.laytimeWindow(n, M.eventsFor(n.id));
+    if (a == null) continue;
+    if (b == null) { active++; continue; }
+    if (b > today) continue;
+    const r = M.laytimeFor(n);
+    const q = M.cargoQty(n) || 0;
+    done++; qty += q; used += r.usedDays || 0; desp += r.despatchUsd || 0; dem += r.demurrageUsd || 0;
+    byMonth[local(b).m] += q;
   }
-  if (!dept) { root.append(card(null, h("div", { class: "muted" }, "No department is assigned to you yet. Ask an Admin."))); return; }
+  const ids = new Set(noms.map((n) => n.id));
+  const trips = S.live("lct_trip").filter((t) => ids.has(t.nomination_id));
+  const tlCpc = trips.reduce((s, t) => s + (t.tl_cpc || 0), 0), tlCon = trips.reduce((s, t) => s + (t.tl_mmo || 0), 0);
+  return { nominated: noms.length, done, active, qty, rate: used > 0 ? qty / used : 0, desp, dem, trips: trips.length, tlCpc, tlCon, byMonth };
+}
+
+/** one page for all departments: year-to-date summary of every dashboard, with a year filter */
+export function summary(root, app) {
+  const years = app.seasons();
+  const thisYear = new Date(Date.now() + 8 * 3600e3).getUTCFullYear();
+  let y = Number(localStorage.getItem("cpc_sum_year")) || thisYear;
+  if (!years.includes(y)) y = years.includes(thisYear) ? thisYear : years[0];
+  const sel = h("select", { class: "season", "aria-label": "Year", onchange: () => { localStorage.setItem("cpc_sum_year", sel.value); app.refresh(); } },
+    years.map((x) => h("option", { value: String(x) }, String(x))));
+  sel.value = String(y);
+  root.append(h("div", { class: "span-all sumbar" }, h("label", { class: "muted" }, "Year"), sel,
+    h("span", { class: "muted" }, y === thisYear ? `Year to date – 1 Jan to ${fmtDay(Date.now())}` : y < thisYear ? `Full year ${y}` : `Year ${y} – nominations so far`)));
+  if (M.canManage() && navigator.onLine && M.ctx.cloud) storageCard(root);
+  const later = [];
+  for (const d of myDepts()) {
+    const go = () => app.go(d.code === "SMD" ? "home" : `d_${d.code}`);
+    if (d.code !== "SMD") { later.push(d); continue; }
+    {
+      const k = smdYtd(y);
+      const net = k.desp - k.dem;
+      const c = card(`${d.name} (SMD)`, h("div", { class: "ringrow" },
+        ring(k.nominated ? k.done / k.nominated : 0, `${k.done}/${k.nominated}`, "shipments done", "--good", "--accent", 112),
+        h("div", { class: "kv kpis" }, kv("Cargo loaded", `${n0(k.qty)} WMT`), kv("Avg loading rate", k.rate ? `${n0(k.rate)} WMT/day` : "–"),
+          kv("Loading now", String(k.active)), kv("Despatch earned", h("span", { class: "good" }, `USD ${n0(k.desp)}`)),
+          kv("Demurrage", h("span", { class: k.dem ? "bad" : "" }, `USD ${n0(k.dem)}`)),
+          kv("Net despatch", h("span", { class: net >= 0 ? "good" : "bad" }, `USD ${n0(net)}`)),
+          kv("LCT trips", n0(k.trips)), kv("Truckloads", `${n0(k.tlCpc + k.tlCon)} (CPC ${n0(k.tlCpc)} · contr. ${n0(k.tlCon)})`))),
+        k.qty ? h("div", { class: "fl", style: "margin-top:10px" }, "Cargo loaded per month (WMT)") : null,
+        k.qty ? bars(k.byMonth.map((v, m) => ({ label: monthName(m), value: v }))) : null,
+        h("button", { class: "btn small", style: "margin-top:8px", onclick: go }, "Open SMD dashboard ›"));
+      c.classList.add("span-all");
+      root.append(c);
+    }
+  }
+  if (later.length) {
+    const c = card("Other departments", h("div", { class: "muted" }, "Not live yet – each joins this summary when its dashboard is rolled out (TO CPC-DIN-ORM-001 order)."),
+      h("div", { class: "chips" }, later.map((d) => h("button", { title: d.name, onclick: () => app.go(`d_${d.code}`) }, `${d.code} · ${d.name}`))));
+    c.classList.add("span-all");
+    root.append(c);
+  }
+  const dash = h("div", { class: "dash" }, ...root.childNodes);
+  root.append(dash);
+}
+
+export function home(root, app) {
+  if (!M.inDept("SMD")) { root.append(card(null, h("div", { class: "muted" }, "You are not assigned to Shipping and Marine. Ask an Admin."))); return; }
   const nom = app.nom();
   const name = (M.ctx.user?.full_name || "").split(" ")[0];
   const reps = nom ? M.reportsFor(nom.id) : [];
@@ -662,6 +726,10 @@ export async function more(root, app) {
   const item = (t, sub, on, right = "›") => h("div", { class: "item tap", onclick: on }, h("div", {}, h("div", { class: "t" }, t), sub ? h("div", { class: "muted" }, sub) : null), h("span", { class: "muted" }, right));
   root.append(card(null, h("div", { class: "mid" }, u?.full_name || ""), h("div", { class: "muted" }, `${M.roleName(u?.role)} · ${u?.email || ""}`)));
   const items = [];
+  const ds = myDepts();
+  if (ds.length > 1) items.push(item("Dashboard summary", "Year to date, all your departments", () => app.go("summary")));
+  for (const d of ds) items.push(item(`${d.code} – ${d.name}`, d.code === "SMD" ? "Department dashboard and screens" : "Department dashboard",
+    () => app.go(d.code === "SMD" ? "home" : `d_${d.code}`)));
   if (M.canSee("M8")) items.push(item("Anchorage & shifting (M8)", "Arrival and shifting between anchorage points", () => app.go("anchorage")));
   for (const [r, t, sub] of app.extraNav()) items.push(item(t, sub, () => app.go(r)));
   items.push(item("Reports (PDF / Excel)", "Laytime, draft survey, despatch, LCT, shifts, vessel", () => app.go("reports")));
