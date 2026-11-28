@@ -29,6 +29,23 @@ const SIZES = "cpc_smd_sheet_sizes";
 const sheetKey = (title) => String(title).replace(/\b[A-Z]{2}\d+\b/g, "SH#").replace(/\d+/g, "#").slice(0, 60);
 const loadSizes = () => { try { return JSON.parse(localStorage.getItem(SIZES) || "{}"); } catch { return {}; } };
 
+/** an alert opened this sheet: point at the field that needs the entry (matched by its label) */
+let focusHint = null;
+export const setFocusHint = (label) => { focusHint = label ? { label, until: Date.now() + 4000 } : null; };
+function applyFocusHint(panel) {
+  if (!focusHint || Date.now() > focusHint.until) return;
+  const want = focusHint.label.toLowerCase();
+  const lab = [...panel.querySelectorAll(".field > span, .step .nm")].find((x) => x.textContent.trim().toLowerCase().startsWith(want));
+  if (!lab) return;
+  focusHint = null;
+  const box = lab.closest(".field") || lab.closest(".step");
+  box.classList.add("need");
+  const sec = box.closest("details");
+  if (sec) sec.open = true;
+  if (box.closest("[style*='display: none'], [style*='display:none']")) box.closest("[style*='display']").style.display = "";
+  setTimeout(() => { box.scrollIntoView({ block: "center", behavior: "smooth" }); box.querySelector("input, select, textarea, button")?.focus({ preventScroll: true }); }, 280);
+}
+
 export function sheet(title, body, buttons = [{ label: "Close", value: null }], { width = null } = {}) {
   return new Promise((resolve) => {
     const key = sheetKey(title);
@@ -69,6 +86,7 @@ export function sheet(title, body, buttons = [{ label: "Close", value: null }], 
       wrap.classList.add("open");
       start = [panel.offsetWidth, panel.offsetHeight];
       if (isWide()) panel.querySelector(".sheet-body input:not([disabled]), .sheet-body select:not([disabled]), .sheet-body textarea:not([disabled])")?.focus();
+      applyFocusHint(panel);
     });
   });
 }
@@ -125,27 +143,26 @@ export function ring(frac, value, caption, c1 = "--accent", c2 = "--accent2", si
 }
 
 /** vertical bars [{label, value}] with the best one labelled */
-export function bars(items, unit = "") {
-  if (!items.length) return h("div", { class: "empty" }, "No draft survey reports yet");
-  const W = isWide() ? 520 : 320, H = 150, top = 26, bottom = H - 22, n = items.length, slot = W / n, bw = Math.min(12, slot * 0.4);
-  const mx = Math.max(...items.map((i) => i.value)) || 1;
+/** column chart in plain HTML (text never stretches): fixed plot height, 3 gridlines, value on each bar, highest bar marked */
+const compact = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}k`
+  : String(Math.round(v)));
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v)), f = v / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+export function bars(items, unit = "", { height = 150, empty = "No draft survey reports yet" } = {}) {
+  if (!items.length) return h("div", { class: "empty" }, empty);
+  const mx = niceMax(Math.max(...items.map((i) => i.value)));
   const best = items.reduce((b, it, i) => (it.value > items[b].value ? i : b), 0);
-  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "bars", preserveAspectRatio: "none" });
-  items.forEach((it, i) => {
-    const x = slot * i + (slot - bw) / 2;
-    const bh = Math.max(((bottom - top) * it.value) / mx, bw);
-    s.append(svg("rect", { x, y: top, width: bw, height: bottom - top, rx: bw / 2, fill: "var(--track)" }));
-    s.append(svg("rect", { x, y: bottom - bh, width: bw, height: bh, rx: bw / 2, class: "bar" }));
-    const lb = svg("text", { x: slot * i + slot / 2, y: H - 6, "text-anchor": "middle", class: i === best ? "bar-lbl best" : "bar-lbl" });
-    lb.textContent = it.label;
-    s.append(lb);
-    if (i === best) {
-      const v = svg("text", { x: x + bw / 2, y: bottom - bh - 6, "text-anchor": "middle", class: "bar-val" });
-      v.textContent = Math.round(it.value).toLocaleString("en-US") + unit;
-      s.append(v);
-    }
-  });
-  return s;
+  const ticks = [1, 0.5, 0].map((f) => h("div", { class: "cc-tick", style: `bottom:${f * 100}%` }, h("span", {}, compact(mx * f))));
+  const cols = items.map((it, i) => h("div", { class: `cc-col ${i === best && it.value ? "best" : ""}`.trim(),
+    title: `${it.label}: ${Math.round(it.value).toLocaleString("en-US")}${unit}` },
+    it.value ? h("span", { class: "cc-val" }, compact(it.value)) : null,
+    h("div", { class: "cc-bar", style: `height:${(100 * it.value) / mx}%` })));
+  return h("div", { class: "cchart", style: `--plot:${height}px` },
+    h("div", { class: "cc-plot" }, ticks, h("div", { class: "cc-cols" }, cols)),
+    h("div", { class: "cc-x" }, items.map((it, i) => h("span", { class: i === best && it.value ? "best" : "" }, it.label))));
 }
 
 /** label – bar – value rows: [{label, frac, value, color}] */

@@ -1,9 +1,9 @@
 // Offline app shell: the app's own files are cached; server calls always go to the network
 // (data lives in IndexedDB, so the app works with no signal).
-const CACHE = "cpc-din-v2.3.0";
+const CACHE = "cpc-din-v2.4.0";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./css/app.css", "./js/app.js", "./js/views.js", "./js/model.js",
   "./js/sync.js", "./js/store.js", "./js/cloud.js", "./js/laytime.js", "./js/util.js", "./js/ui.js", "./js/views2.js",
-  "./js/forms.js", "./js/reports.js", "./js/rwriter.js", "./lib/jspdf.umd.min.js", "./lib/jspdf.plugin.autotable.min.js",
+  "./js/forms.js", "./js/reports.js", "./js/alerts.js", "./js/views3.js", "./js/rwriter.js", "./lib/jspdf.umd.min.js", "./lib/jspdf.plugin.autotable.min.js",
   "./lib/exceljs.min.js", "./icons/cpc_logo.png",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-512.png", "./icons/apple-touch-icon.png",
   "./icons/favicon-32.png", "./icons/chev_down.png"];
@@ -25,4 +25,14 @@ self.addEventListener("fetch", (e) => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
     return r;
   }).catch(() => caches.match(e.request).then((r) => r || caches.match("./index.html"))));
+});
+
+// an alert notification was tapped: open CPC-DIN on the Alerts screen
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => {
+    const c = cs.find((x) => x.url.startsWith(self.registration.scope));
+    if (c) { c.focus(); return c.navigate ? c.navigate(self.registration.scope + "index.html#alerts") : null; }
+    return self.clients.openWindow("./index.html#alerts");
+  }));
 });

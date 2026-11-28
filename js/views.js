@@ -2,6 +2,7 @@
 import * as S from "./store.js";
 import * as M from "./model.js";
 import * as L from "./laytime.js";
+import * as A from "./alerts.js";
 import { h, sheet, toast, confirm, ask, field, select, ring, bars, rows, card, chip, statusChip, isWide } from "./ui.js";
 import { currentShiftKey, dhm, fmt, fmtDate, fmtDay, fromInput, greeting, local, ms, n0, n2, n4, nowIso, pct, toInput,
          monthName, dayName, iso } from "./util.js";
@@ -104,9 +105,10 @@ export function summary(root, app) {
           kv("Demurrage", h("span", { class: k.dem ? "bad" : "" }, `USD ${n0(k.dem)}`)),
           kv("Net despatch", h("span", { class: net >= 0 ? "good" : "bad" }, `USD ${n0(net)}`)),
           kv("LCT trips", n0(k.trips)), kv("Truckloads", `${n0(k.tlCpc + k.tlCon)} (CPC ${n0(k.tlCpc)} · contr. ${n0(k.tlCon)})`))),
-        k.qty ? h("div", { class: "fl", style: "margin-top:10px" }, "Cargo loaded per month (WMT)") : null,
-        k.qty ? bars(k.byMonth.map((v, m) => ({ label: monthName(m), value: v }))) : null,
-        h("button", { class: "btn small", style: "margin-top:8px", onclick: go }, "Open SMD dashboard ›"));
+        h("button", { class: "btn small", style: "margin-top:10px", onclick: go }, "Open SMD dashboard ›"));
+      c.classList.add("smdsum");
+      c.append(h("div", { class: "smdchart" }, h("div", { class: "fl" }, "Cargo loaded per month (WMT)"),
+        bars(k.byMonth.map((v, m) => ({ label: monthName(m), value: v })), " WMT", { height: 140, empty: "No completed shipments this year" })));
       c.classList.add("span-all");
       root.append(c);
     }
@@ -144,6 +146,13 @@ export function home(root, app) {
                                          : kv("Demurrage", h("span", { class: "bad" }, `USD ${n0(r.demurrageUsd)}`)),
         kv("Laytime started", r.laytimeStart ? fmt(r.laytimeStart) : "–"),
         r.expiryTime != null ? kv("Expired", fmt(r.expiryTime)) : null))));
+    const fc = !final ? A.forecast(nom, r) : null;
+    if (fc) root.append(card("Laytime forecast", h("div", { class: "kv kpis" },
+      kv("Recent rate", `${n0(fc.rate)} WMT/day`), kv("Cargo left", `${n0(fc.left)} WMT`), kv("Forecast completion", fmt(fc.finish)),
+      kv("Laytime expiry", fc.expiry ? fmt(fc.expiry) : "–"),
+      fc.marginDays == null ? null : fc.marginDays >= 0 ? kv("Forecast despatch", h("span", { class: "good" }, `USD ${n0(fc.despatchUsd)}`))
+        : kv("Forecast demurrage", h("span", { class: "bad" }, `USD ${n0(fc.demurrageUsd)}`))),
+      h("p", { class: "muted", style: "margin:8px 0 0" }, "Average of the last 3 daily updates; stoppages ahead (rain, swell) are not known, so treat as an estimate.")));
     const loaded = reps.reduce((s, x) => s + (x.loaded_today_wmt || 0), 0);
     const plan = M.cargoQty(nom) || 0;
     const runDays = reps.length && r.laytimeStart ? (ms(reps[reps.length - 1].survey_as_of) - r.laytimeStart) / 864e5 : 0;
@@ -271,13 +280,13 @@ export function sof(root, app) {
   if (M.canEdit("M1") && M.canAddTo(nom)) root.append(h("button", { class: "fab", "aria-label": "New event", onclick: () => eventSheet(app, nom) }, "+"));
 }
 
-async function eventSheet(app, nom, e = null) {
+export async function eventSheet(app, nom, e = null, preset = {}) {
   const editable = M.canEdit("M1") && (!e || M.canChange(e));
   const cats = M.categories();
   const tIn = dtInput(e ? e.event_time : null);
   const cat = select(cats.map((c) => [c.id, c.name]), e ? e.category_id : (M.category("loading")?.id));
   const desc = h("input", { value: e ? e.description : "", placeholder: "e.g. Commenced loading H1/H3" });
-  const mile = select([["", "—"], ...Object.entries(M.MILESTONES)], e?.milestone || "");
+  const mile = select([["", "—"], ...Object.entries(M.MILESTONES)], e?.milestone || preset.milestone || "");
   const down = h("input", { type: "number", min: 0, max: 8, value: e?.cranes_down ?? 1, inputmode: "numeric" });
   const downIds = h("input", { value: e?.cranes_down_ids || "", placeholder: "e.g. crane 2" });
   const holds = h("input", { value: e?.holds_cranes || "", placeholder: "e.g. H1, H3 / C1, C3" });
@@ -302,6 +311,7 @@ async function eventSheet(app, nom, e = null) {
   if (e) factor.value = Math.round(e.factor * 1000) / 10;
   upd();
   if (e) { factor.value = Math.round(e.factor * 1000) / 10; delete desc.dataset.auto; }
+  if (!e && preset.milestone) { desc.value = M.MILESTONES[preset.milestone]; delete desc.dataset.auto; }
   const tRow = h("div", { class: "inrow" }, tIn, nowBtn(tIn));
   const body = h("div", {}, field("Time (site time)", tRow), field("Category", cat), field("Description", desc),
     field("Count factor (%)", factor, null), factorInfo, craneBox, field("Milestone", mile),
@@ -427,7 +437,7 @@ async function newTrip(app, nom) {
   tripSheet(app, nom, t);
 }
 
-async function tripSheet(app, nom, t) {
+export async function tripSheet(app, nom, t) {
   const editable = M.canEdit("M3") && M.canChange(t);
   const steps = h("div", { class: "steps" });
   const render = () => {

@@ -3,6 +3,7 @@
 import * as S from "./store.js";
 import * as M from "./model.js";
 import * as R from "./reports.js";
+import * as A from "./alerts.js";
 import { toHtml, toPdf, toXlsx, deliver, loadExcelLib } from "./rwriter.js";
 import { formSheet } from "./forms.js";
 import { Offline } from "./cloud.js";
@@ -112,7 +113,7 @@ async function nomSheet(app, n) {
   if (act === "edit") { if (!M.canChange(n)) return notEditable(n); editNomination(app, n); }
 }
 
-async function editNomination(app, n) {
+export async function editNomination(app, n) {
   const v = n ? M.vesselOf(n) || {} : {};
   const vals = n ? { ...n, ...Object.fromEntries(M.VESSEL_FIELDS.map((k) => [k, v[k]])) } : {};
   if (n && !M.imoValid(vals.imo_no)) vals.imo_no = "";          // placeholder from the 2026 import: enter the real IMO
@@ -184,7 +185,7 @@ const surveyFields = () => [
   { k: "weather", label: "Weather condition", type: "textarea" }, { k: "sea_condition", label: "Sea condition", type: "textarea" },
   { k: "etc_remarks", label: "ETC / remarks", type: "textarea" }];
 
-async function editSurvey(app, nom, rep) {
+export async function editSurvey(app, nom, rep) {
   let vals = rep;
   if (!rep) {
     const l = local(Date.now());
@@ -442,7 +443,10 @@ async function importPersonnel(app, file) {
 // ================================================================ users & roles
 const LEVELS = [["N", "—  no access"], ["V", "View only"], ["R", "Review (read, return)"], ["E", "Encode (add / edit)"], ["A", "Approve & lock"]];
 const LV_SHORT = { N: "none", "": "view", V: "view", R: "review", E: "encode", A: "approve" };
-const FLAGS = [["can_approve", "Approve, lock and unlock records"], ["can_manage", "Admin – users, roles and access"], ["sees_audit", "See the audit trail"]];
+const FLAGS = [["can_approve", "Approve, lock and unlock records"], ["can_manage", "Admin – users, roles and access"], ["sees_audit", "See the audit trail"],
+  ["laytime_alerts", "Receives laytime alerts"]];
+const hasFlag = (u, k) => (k === "laytime_alerts" ? A.receivesLaytime(u) : M.flagOf(u, k));
+const roleFlag = (r, k) => (k === "laytime_alerts" ? A.LAYTIME_ROLES.includes(r?.code) : !!r?.[k]);
 const J = (x, d) => (typeof x === "string" ? (() => { try { return JSON.parse(x); } catch { return d; } })() : (x ?? d));
 const depts = () => S.all("department").filter((d) => d.active !== false).sort((a, b) => a.sort_order - b.sort_order);
 const deptText = (u) => { const d = M.deptsOf(u); return d.includes("*") ? "All departments" : d.join(", "); };
@@ -526,7 +530,7 @@ async function userSheet(app, u) {
   const a = await sheet(u.full_name, h("div", { class: "kvlist" }, kvRow("Role", M.roleName(u.role)), kvRow("Position", u.position || "–"),
     kvRow("Email", u.email), kvRow("Department(s)", deptText(u)), kvRow("Active", u.active ? "Yes" : "No"),
     kvRow("Access", Object.keys(M.MODULES).map((m) => `${m} ${LV_SHORT[M.levelOf(u, m)]}${m in own ? "*" : ""}`).join(" · ")),
-    kvRow("Rights", FLAGS.filter(([k]) => M.flagOf(u, k)).map(([, l]) => l).join(" · ") || "–"),
+    kvRow("Rights", FLAGS.filter(([k]) => hasFlag(u, k)).map(([, l]) => l).join(" · ") || "–"),
     Object.keys(own).length ? h("p", { class: "muted" }, "* set for this person (differs from the role)") : null),
     [{ label: "Reset password", value: "reset" }, { label: u.active ? "Deactivate" : "Reactivate", kind: u.active ? "danger" : "good", value: "toggle" },
       { label: "Access", value: "access" }, { label: "Edit", kind: "primary", value: "edit" }]);
@@ -558,7 +562,7 @@ async function accessSheet(app, u) {
     const s = select([["~", `Role default (${LV_SHORT[def]})`], ...LEVELS], m in own ? own[m] : "~");
     return { m, name, s };
   });
-  const fl = FLAGS.map(([k, l]) => ({ k, l, s: select([["~", `Role default (${r?.[k] ? "yes" : "no"})`], ["1", "Yes"], ["0", "No"]],
+  const fl = FLAGS.map(([k, l]) => ({ k, l, s: select([["~", `Role default (${roleFlag(r, k) ? "yes" : "no"})`], ["1", "Yes"], ["0", "No"]],
     typeof flags[k] === "boolean" ? (flags[k] ? "1" : "0") : "~") }));
   const body = h("div", {},
     h("p", { class: "muted" }, `Role: ${M.roleName(u.role)}. Leave "Role default" unless this person needs more or less than the role gives. The server enforces this and the audit trail records each change.`),

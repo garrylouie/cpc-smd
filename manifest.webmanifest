@@ -1,7 +1,8 @@
 {
   "name": "CPC-DIN – CPC Dinagat Operations",
   "short_name": "CPC-DIN",
-  "description": "CPC Dinagat Shipping & Marine Department: nominations, SOF and laytime, draft survey, LCT trips, shifts, reports and approvals – on laptops and phones.",
+  "description": "CPC-DIN – CPC Dinagat Operations: department dashboards, shipping and marine records, reports and approvals – on laptops and phones.",
+  "id": "./index.html",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

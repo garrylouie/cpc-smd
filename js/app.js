@@ -3,14 +3,16 @@ import * as S from "./store.js";
 import * as M from "./model.js";
 import * as V from "./views.js";
 import * as V2 from "./views2.js";
+import * as V3 from "./views3.js";
+import * as A from "./alerts.js";
 import * as Sync from "./sync.js";
 import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser, forgetOffline } from "./cloud.js";
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.3.0";
+const VERSION = "2.4.0";
 const ROUTES = {
-  summary: ["Dashboard summary", V.summary], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
+  summary: ["Dashboard summary", V.summary], alerts: ["Alerts", V3.alertsView], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
   issues: ["Sync issues", V.issues], noms: ["Nominations", V2.noms], survey: ["Draft survey", V2.survey],
   reports: ["Reports", V2.reports], master: ["Master data", V2.master], users: ["Users & roles", V2.users], audit: ["Audit trail", V2.audit],
@@ -264,7 +266,8 @@ function toggleDept(code) {
 const sideBtn = ([r, label, code], cls = "") => h("button", { class: `${cls} ${app.route === r ? "on" : ""}`.trim(), title: label, "data-r": r,
   onclick: () => app.go(r) }, h("span", { class: code ? "code" : "code abbr" }, code || label.slice(0, 2)), h("span", { class: "lbl" }, label));
 function sideNav() {
-  const out = [h("div", { class: "sec" }, "Overview"), sideBtn(["summary", "Dashboard summary", "Σ"])];
+  const out = [h("div", { class: "sec" }, "Overview"), sideBtn(["summary", "Dashboard summary", "Σ"]),
+    sideBtn(["alerts", alertCount ? `Alerts (${alertCount})` : "Alerts", "!"], alertCrit ? "crit" : "")];
   const here = deptOfRoute(app.route);
   let div = null;
   for (const d of V.myDepts()) {
@@ -341,17 +344,19 @@ async function importBackup(file) {
 
 // ------------------------------------------------------------------ rendering
 let navKey = "";
-function nav() {
+function svgIcon(d) {
   const NS = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(NS, "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+  s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+  const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.append(p);
+  return s;
+}
+function nav() {
   return h("nav", { class: "nav", id: "nav" }, navRoutes().map((r) => {
     const label = r === "summary" ? "Summary" : r === "home" ? (homeRoute() === "home" ? "Home" : "SMD") : r === "more" ? "More"
       : DEPT_ROUTE.test(r) ? "Home" : LABEL[r];
-    const d = ICONS[r] || ICONS.home;
-    const s = document.createElementNS(NS, "svg");
-    s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
-    s.setAttribute("stroke-width", "1.8"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
-    const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.append(p);
-    return h("button", { "data-r": r, onclick: () => app.go(r) }, s, label);
+    return h("button", { "data-r": r, onclick: () => app.go(r) }, svgIcon(ICONS[r] || ICONS.home), label);
   }));
 }
 
@@ -367,6 +372,9 @@ async function paintTop(state) {
   top.innerHTML = "";
   top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
     h("div", { class: "tt" }, h("h1", {}, routeTitle(app.route)), h("div", { class: "sub" }, app.nom() && SMD_ROUTES.includes(app.route) ? M.nomLabel(app.nom()) : "CPC Dinagat Operations")),
+    h("button", { class: `bell ${alertCount ? "has" : ""} ${alertCrit ? "crit" : ""}`.trim(), title: "Alerts", "aria-label": `Alerts: ${alertCount}`,
+      onclick: () => app.go("alerts") }, svgIcon("M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0"),
+      alertCount ? h("span", { class: "n" }, alertCount > 99 ? "99+" : String(alertCount)) : null),
     h("button", { class: "syncbtn", onclick: () => doSync(true) }, h("span", { class: `dot ${cls}` }), label));
   document.getElementById("stale")?.remove();
   if (stale) top.after(h("div", { class: "banner stale", id: "stale" }, `${pend} change(s) not sent for over 12 hours. Connect to signal and press Sync, `,
@@ -389,7 +397,7 @@ function paintPicker() {
   box.append(y, s);
 }
 
-let rendering = false, lastRoute = null;
+let rendering = false, lastRoute = null, alertCount = 0, alertCrit = false, lastNotify = 0;
 async function render() {
   if (!M.ctx.user || !document.getElementById("main") || rendering) return;
   rendering = true;
@@ -404,6 +412,11 @@ async function render() {
     const inNav = navRoutes();
     for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.r === app.route ||
       (b.dataset.r === "more" && !inNav.includes(app.route)));
+    try {
+      const list = A.alerts();
+      alertCount = A.badgeCount(list); alertCrit = list.some((a) => a.level === "crit");
+      if (Date.now() - lastNotify > 60e3) { lastNotify = Date.now(); V3.notifyNew(list); }
+    } catch (e) { console.error(e); alertCount = 0; }
     await paintTop();
     paintPicker();
     const dep = deptOfRoute(app.route);

@@ -280,3 +280,45 @@ table.access td { padding: 4px 4px; border-bottom: 1px solid var(--track); } tab
 .meterrow { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
 .kv.kpis { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px 18px; }
 .kv div b span { display: inline; font-size: inherit; }
+/* v2.4: column charts in HTML (no stretched text), SMD summary in two columns */
+.cchart { --plot: 150px; padding: 6px 0 0 34px; }
+.cc-plot { position: relative; height: var(--plot); margin-top: 16px; }
+.cc-tick { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--track); }
+.cc-tick span { position: absolute; left: -34px; top: -8px; width: 28px; text-align: right; font-size: 10.5px; color: var(--muted); }
+.cc-cols { position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 6px; }
+.cc-col { flex: 1 1 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; position: relative; }
+.cc-bar { width: min(26px, 70%); min-height: 2px; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 55%, transparent)); }
+.cc-col.best .cc-bar { background: linear-gradient(180deg, var(--good), color-mix(in srgb, var(--good) 50%, transparent)); }
+.cc-val { font-size: 10.5px; color: var(--muted); margin-bottom: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cc-col.best .cc-val { color: var(--strong); font-weight: 700; }
+.cc-x { display: flex; gap: 6px; margin-top: 6px; border-top: 1px solid var(--card-b); padding-top: 5px; }
+.cc-x span { flex: 1 1 0; text-align: center; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-x span.best { color: var(--strong); font-weight: 600; }
+.kv div b span.good { color: var(--good); } .kv div b span.bad { color: var(--bad); }
+.kv.kpis { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; }
+@media (min-width: 1024px) {
+  .card.smdsum { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; align-items: start; }
+  .card.smdsum > h2 { grid-column: 1 / -1; }
+  .card.smdsum > .smdchart { grid-column: 2; grid-row: 2 / span 2; }
+  .card.smdsum > .ringrow { grid-column: 1; }
+  .card.smdsum > button { grid-column: 1; justify-self: start; }
+}
+/* v2.4: alerts */
+.bell { position: relative; width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--card-b); background: var(--card); color: var(--text);
+  display: grid; place-items: center; cursor: pointer; flex: 0 0 auto; margin-right: 8px; }
+.bell svg { width: 20px; height: 20px; }
+.bell .n { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber);
+  color: #111; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.bell.crit .n { background: var(--bad); color: #fff; }
+.alist { display: grid; gap: 8px; }
+.alert { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--card-b); background: var(--input); color: var(--text); cursor: pointer; font: inherit; }
+.alert:hover { border-color: var(--accent); }
+.alert .ic { font-size: 13px; line-height: 20px; color: var(--muted); } .alert.crit .ic { color: var(--bad); } .alert.warn .ic { color: var(--amber); }
+.alert.crit { border-left: 3px solid var(--bad); } .alert.warn { border-left: 3px solid var(--amber); }
+.alert .tx { flex: 1; display: grid; gap: 2px; } .alert .tx b { font-weight: 600; } .alert .tx small { color: var(--muted); font-size: 12.5px; }
+.alert .go { color: var(--muted); font-size: 20px; line-height: 20px; }
+.field.need, .step.need { outline: 2px solid var(--amber); outline-offset: 3px; border-radius: 8px; animation: needpulse 1.2s ease 2; }
+@keyframes needpulse { 50% { outline-color: transparent; } }
+@media (min-width: 1024px) { .sidenav button.crit .code { color: var(--bad); } }
+#picker select.season { flex: 0 0 auto; width: auto; min-width: 8.5em; }
