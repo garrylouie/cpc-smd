@@ -21,7 +21,8 @@ export const MATERIALS = [["ore", "Ore"], ["lowgrade", "Low grade"], ["waste", "
 export const TASKS = [["ore", "Ore digging / hauling"], ["waste", "Waste stripping"], ["topsoil", "Topsoil stripping"], ["reclaim", "Stockyard reclaim"],
   ["road", "Road / drainage"], ["dump", "Dump construction"], ["standby", "Standby"]];
 export const EQUIP_TYPES = [["excavator", "Excavator"], ["dump_truck", "Dump truck"], ["adt", "Articulated truck"], ["dozer", "Bulldozer"],
-  ["grader", "Grader"], ["roller", "Roller"], ["water_truck", "Water truck"], ["loader", "Wheel loader"], ["other", "Other"]];
+  ["grader", "Grader"], ["roller", "Roller"], ["water_truck", "Water truck"], ["loader", "Wheel loader"], ["fuel_truck", "Fuel truck"],
+  ["service_truck", "Service truck"], ["light_vehicle", "Light vehicle"], ["lowbed", "Low-bed / prime mover"], ["other", "Other"]];
 export const TRUCKS = ["dump_truck", "adt"];
 export const LOADERS = ["excavator", "loader"];
 export const PILE_STATES = ["BUILDING", "FOR SAMPLING", "ASSAYED", "RECLAIMING", "DEPLETED"];

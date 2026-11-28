@@ -5,6 +5,7 @@ import * as S from "./store.js";
 import * as M from "./model.js";
 import { ms, fmt, fmtDay, local, fromLocal, n0, shiftWindow } from "./util.js";
 import * as P from "./mpd.js";
+import * as E from "./emd.js";
 
 const H = 3600e3, DAY = 864e5;
 /** roles that receive laytime alerts by default; an Admin can add others (right "laytime_alerts") or turn it off per person */
@@ -179,6 +180,8 @@ export function alerts() {
     }
   }
   if (M.inDept("MPD")) mpdAlerts(add, now);
+  if (M.inDept("EMD")) emdAlerts(add, now);
+  if (M.inDept("SCM") || (M.inDept("EMD") && M.canSee("E4"))) fuelAlerts(add, now);
   const rank = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
 }
@@ -211,6 +214,60 @@ function mpdAlerts(add, now) {
         add({ id: `mpd-asy-${p.id}`, level: "warn", kind: "missing", title: `${P.pileLabel(p)}: assay overdue (48 h)`, detail: "SOP-006 §6.5.2 · LAB", target: { kind: "route", route: "stockyard" } });
     }
   }
+}
+
+/** Equipment Maintenance: down units, P1 response, release pending, PM overdue, repeat failures, SMR (EMD-SOP-001, -002, -003) */
+function emdAlerts(add, now) {
+  const route = (r) => ({ kind: "route", route: r });
+  for (const w of E.workOrders().filter(E.isOpen)) {
+    const u = E.unitNo(w.unit_id), age = (now - ms(w.reported_at)) / H;
+    if (w.kind === "breakdown" && w.priority === "P1" && !w.responded_at && age > 40 / 60)
+      add({ id: `emd-p1-${w.id}`, level: "crit", kind: "missing", title: `${u}: no mechanic at the unit ${Math.round(age * 60)} min after the P1 call`, detail: `${w.wo_no} · SOP-002: rescue mechanic within 40 min`, target: route("workorders") });
+    if (w.kind === "breakdown" && age > 24)
+      add({ id: `emd-24-${w.id}`, level: "warn", kind: "check", title: `${u} down ${Math.round(age)} h – failure analysis due (F-009)`, detail: `${w.wo_no} · SOP-002 §6.5.2: within 7 days`, target: route("workorders") });
+    if (w.wo_state === "for_release" && M.canApproveIn("E2"))
+      add({ id: `emd-rel-${w.id}`, level: "info", kind: "missing", title: `${u}: repair done – release to service (F-011)`, detail: w.wo_no, target: route("workorders") });
+    if (w.kind === "defect" && w.priority === "P2" && age > 72)
+      add({ id: `emd-p2-${w.id}`, level: "warn", kind: "check", title: `${u}: P2 defect open over 72 h`, detail: `${w.wo_no} · ${w.symptom || ""}`, target: route("workorders") });
+  }
+  for (const u of E.units()) {
+    const p = E.pmState(u);
+    if (p.status === "overdue") add({ id: `emd-pm-${u.id}-${p.due}`, level: E.statusAt(u.id)?.state === "operating" ? "crit" : "warn", kind: "check",
+      title: `${u.unit_no}: PM overdue (${Math.round(p.ratio * 100)}% of interval) – not dispatchable`, detail: `PM ${p.level} h was due at ${Math.round(p.due)} h · SOP-001 §6.4.4`, target: route("pm") });
+    const bd = E.breakdownsIn(u.id, now - 30 * DAY, now);
+    const rep = {};
+    for (const w of bd) if (w.cause_code) rep[w.cause_code] = (rep[w.cause_code] || 0) + 1;
+    for (const [c, k] of Object.entries(rep)) if (k >= 3) add({ id: `emd-rep-${u.id}-${c}`, level: "warn", kind: "check", title: `${u.unit_no}: repeat failure – ${E.CAUSES.find((x) => x[0] === c)?.[1] || c} ×${k} in 30 days`,
+      detail: "SOP-002 §6.5.2: failure analysis (F-009) within 7 days", target: route("workorders") });
+    const chk = E.smrCheck(u.id);
+    if (chk?.bad && M.canEdit("E1")) add({ id: `emd-smr-${u.id}-${E.smrNow(u.id)}`, level: "info", kind: "check", title: `${u.unit_no}: ${chk.msg}`, detail: "SOP-001 §6.3.2: > 10% difference is investigated", target: route("fleet") });
+  }
+  if (M.canEdit("E1")) {                                   // SMR for the shift just ended
+    const sk = P.shiftNow();
+    const prev = sk.code === "day" ? { date: new Date(Date.parse(`${sk.date}T00:00:00Z`) - DAY).toISOString().slice(0, 10), code: "night" } : { date: sk.date, code: "day" };
+    const [a, b] = shiftWindow(prev.date, prev.code).map(ms);
+    const worked = E.units().filter((u) => E.hours(u.id, a, b).ot > 0 && !E.readingFor(u.id, prev.date, prev.code));
+    if (worked.length) add({ id: `emd-smrmiss-${prev.date}-${prev.code}`, level: "warn", kind: "missing", title: `${worked.length} unit(s) without end-of-shift SMR – ${P.shiftName(prev.date, prev.code)}`,
+      detail: worked.slice(0, 8).map((u) => u.unit_no).join(", "), target: route("fleet") });
+  }
+}
+
+/** Fuel: daily reconciliation > 0.5 %, issues without SMR, fuel rate off baseline (EMD-SOP-004, SCM-SOP-005) */
+function fuelAlerts(add, now) {
+  const route = M.inDept("SCM") ? "fuel" : "efuel";
+  const y = E.addDays(E.today(), -1);
+  for (const t of E.tanks()) {
+    const r = E.recon(t.id, y);
+    if (r.bad) add({ id: `fuel-var-${t.id}-${y}`, level: "warn", kind: "check", title: `${t.name}: fuel variance ${(r.pct * 100).toFixed(2)}% on ${y}`,
+      detail: `Book ${n0(r.book)} L vs dip ${n0(r.close)} L – re-dip, check meters and issue records; report to EMD Supt and OM`, target: { kind: "route", route } });
+    if (M.inDept("SCM") && !E.dipOf(t.id, E.today()) && local(now).H >= 8)
+      add({ id: `fuel-dip-${t.id}-${E.today()}`, level: "warn", kind: "missing", title: `${t.name}: no morning dip today`, detail: "SCM-SOP-005 §6.4.1: dip before issues start", target: { kind: "route", route } });
+  }
+  const noSmr = E.moves(now - 2 * DAY, now).filter((m) => m.kind === "issue" && m.smr == null);
+  if (noSmr.length) add({ id: `fuel-smr-${noSmr.length}-${noSmr[0].id}`, level: "info", kind: "missing", title: `${noSmr.length} fuel issue(s) without SMR`,
+    detail: "SOP-004 §6.3.3: follow up with the EMD Dispatcher the same shift", target: { kind: "route", route } });
+  if (M.inDept("EMD")) for (const f of E.fuelFlags(now)) add({ id: `fuel-rate-${f.u.id}`, level: "info", kind: "check",
+    title: `${f.u.unit_no}: fuel rate ${f.r.lph.toFixed(1)} L/h, ${(f.d * 100).toFixed(0)}% vs baseline`, detail: `Baseline ${f.b.lph.toFixed(1)} L/h (${f.b.src}) · check for faults, recording errors or losses`, target: { kind: "route", route: "efuel" } });
 }
 
 /** number shown on the bell: urgent and warning alerts */

@@ -324,11 +324,19 @@ const MASTER = {
     sort: (a, b) => (a.block_code || "").localeCompare(b.block_code || "", undefined, { numeric: true }), title: (r) => P.blockLabel(r),
     sub: (r) => [P.areaName(r.area_id), r.block_state === "mined_out" ? "mined out" : r.block_state].filter(Boolean).join(" · "),
     validate: (x, row) => (S.live("mine_block").some((o) => o.block_code === x.block_code && o.area_id === x.area_id && (!row || o.id !== row.id)) ? [`Block ${x.block_code} already exists in that area.`] : []) },
-  equipment_unit: { mod: "PM", label: "Equipment units", fields: [{ k: "unit_no", label: "Unit no.", req: true },
+  equipment_unit: { mod: "PM", mods: ["PM", "EM"], label: "Equipment register", fields: [{ k: "unit_no", label: "Unit no.", req: true },
     { k: "equip_type", label: "Type", type: "choice", req: true, opts: P.EQUIP_TYPES, dflt: "dump_truck" },
     { k: "owner_contractor_id", label: "Owner (blank = CPC)", type: "choice", opts: () => M.contractors().map((c) => [c.id, c.name]) },
     { k: "truck_class", label: "Truck class (for truck factor)", dflt: "Standard" }, { k: "rated_payload_t", label: "Rated payload (t)", type: "float" },
-    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    { k: "make", label: "Make", section: "EMD register (EMD-F-001)" }, { k: "model", label: "Model" }, { k: "serial_no", label: "Serial / plate no." },
+    { k: "year_built", label: "Year", type: "int" }, { k: "commissioned_on", label: "Commissioned", type: "date" },
+    { k: "warranty_until", label: "Warranty until", type: "date" }, { k: "warranty_by", label: "Warranty through (dealer, e.g. LTE)" },
+    { k: "pm_interval_h", label: "PM interval (SMR h, decided by EMD Supt)", type: "float", hint: "Base service, e.g. 250 h; levels 500 / 1,000 / 2,000 follow" },
+    { k: "last_pm_smr", label: "Last PM done at SMR (h) – starting value", type: "float" }, { k: "last_pm_on", label: "Last PM date", type: "date" },
+    { k: "fuel_baseline_lph", label: "Fuel baseline (L/h, OEM) – blank = 3-month average", type: "float" },
+    { k: "cpc_fuel", label: "Contractor unit on CPC fuel (contract provides)", type: "bool", dflt: false },
+    { k: "accredit_sticker", label: "Accreditation sticker no. (contractor, F-032)" }, { k: "accredit_until", label: "Accreditation valid until", type: "date" },
+    { k: "remarks", label: "Remarks", type: "textarea", section: "Other" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => (a.unit_no || "").localeCompare(b.unit_no || "", undefined, { numeric: true }), title: (r) => r.unit_no,
     sub: (r) => [P.EQUIP_TYPES.find((t) => t[0] === r.equip_type)?.[1], P.ownerName(r), P.TRUCKS.includes(r.equip_type) ? r.truck_class : null].filter(Boolean).join(" · "),
     validate: (x, row) => (S.live("equipment_unit").some((o) => o.unit_no.toLowerCase() === (x.unit_no || "").toLowerCase() && (!row || o.id !== row.id)) ? [`${x.unit_no} already exists.`] : []) },
@@ -344,6 +352,13 @@ const MASTER = {
     sort: (a, b) => `${a.truck_class}${a.source_kind}${a.material}`.localeCompare(`${b.truck_class}${b.source_kind}${b.material}`),
     title: (r) => `${r.truck_class} · ${({ pit: "Pit", mine_sy: "Mine SY", port_sy: "Port SY" })[r.source_kind]} · ${r.material}`,
     sub: (r) => (r.wmt != null ? `${n2(r.wmt)} WMT per trip` : "") },
+  fuel_tank: { mod: "SM", label: "Fuel tanks & trucks", fields: [{ k: "name", label: "Name (tank / fuel truck / pump)", req: true },
+    { k: "kind", label: "Kind", type: "choice", req: true, opts: [["depot_tank", "Depot tank"], ["fuel_truck", "Fuel truck"], ["pump", "Depot pump"]], dflt: "depot_tank" },
+    { k: "depot", label: "Depot (e.g. Marayag, Port)" }, { k: "capacity_l", label: "Capacity (L)", type: "float" },
+    { k: "unit_id", label: "Fuel truck unit (equipment register)", type: "choice", opts: () => P.units(["fuel_truck"]).map((u) => [u.id, u.unit_no]) },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.name || "").localeCompare(b.name || "", undefined, { numeric: true }), title: (r) => r.name,
+    sub: (r) => [({ depot_tank: "Depot tank", fuel_truck: "Fuel truck", pump: "Depot pump" })[r.kind], r.depot, r.capacity_l ? `${n0(r.capacity_l)} L` : null].filter(Boolean).join(" · ") },
   personnel: { dept: "SMD", label: "Personnel", fields: [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position", req: true },
     { k: "grp", label: "Group", type: "choice", req: true, opts: GROUPS, dflt: "stevedore" }, { k: "employer", label: "Employer / contractor" },
     { k: "active", label: "Active", type: "bool", dflt: true }],
@@ -375,11 +390,12 @@ const MASTER = {
 };
 
 export function master(root, app) {
-  const vis = Object.entries(MASTER).filter(([, v]) => M.canSee(v.mod || "MD") && (!v.dept || M.inDept(v.dept)));
+  const modsOf = (v) => v.mods || [v.mod || "MD"];
+  const vis = Object.entries(MASTER).filter(([, v]) => modsOf(v).some((m) => M.canSee(m)) && (!v.dept || M.inDept(v.dept)));
   if (!master.tab || (master.tab !== "cats" && !vis.some(([k]) => k === master.tab))) master.tab = vis.some(([k]) => k === "personnel") ? "personnel" : vis[0]?.[0] || "cats";
   const tabs = [...vis.map(([k, v]) => [k, v.label]), ...(M.inDept("SMD") ? [["cats", "Categories"]] : [])];
   root.append(h("div", { class: "seg wrap", style: "margin:8px 0" }, tabs.map(([k, l]) => h("button", { class: master.tab === k ? "on" : "", onclick: () => { master.tab = k; app.refresh(); } }, l))));
-  const ed = M.canEdit(MASTER[master.tab]?.mod || "MD");
+  const ed = (MASTER[master.tab]?.mods || [MASTER[master.tab]?.mod || "MD"]).some((m) => M.canEdit(m));
   if (master.tab === "cats") {
     root.append(card(null, h("div", { class: "muted" }, "Laytime categories (spec v1.0). Count factors change per event by reviewers, per nomination for can test, and automatically for crane breakdown.")));
     root.append(h("div", { class: "list cols" }, M.categories().map((c) => h("div", { class: "item" },
@@ -402,7 +418,7 @@ export function master(root, app) {
 
 async function editMaster(app, table, row) {
   const spec = MASTER[table];
-  const ed = M.canEdit(spec.mod || "MD") && (!row || M.canChange(row));
+  const ed = (spec.mods || [spec.mod || "MD"]).some((m) => M.canEdit(m)) && (!row || M.canChange(row));
   const res = await formSheet(row ? spec.title(row) : `New – ${spec.label}`, spec.fields, row || {}, {
     readOnly: !ed, extra: ed && row ? [{ label: "Delete", kind: "danger", value: "del" }] : [],
     validate: spec.validate ? (x) => spec.validate(x, row) : null,

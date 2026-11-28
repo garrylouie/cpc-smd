@@ -8,10 +8,12 @@ export const ctx = { user: null, device: null, site_id: null, cloud: null, onlin
 // ------------------------------------------------------------------ roles
 export const MODULES = { M0: "Nominations", M1: "SOF Events", M2: "Draft Survey / Daily Update", M3: "LCT / Barge Trips",
   M8: "Anchorage & Shifting", M9: "Shift Attendance", M10: "Shift Turnover", MD: "Master Data (shared)",
-  PM: "MPD Master Data", P1: "Shift Line-up & Log", P2: "Trip Tickets", P3: "Stockyard & Reclaim", P4: "Shift Lock & Production Reports" };
+  PM: "MPD Master Data", P1: "Shift Line-up & Log", P2: "Trip Tickets", P3: "Stockyard & Reclaim", P4: "Shift Lock & Production Reports",
+  EM: "EMD Master Data (register, PM intervals)", E1: "Unit Status & SMR", E2: "Breakdowns & Work Orders", E3: "PM Planning & Extensions",
+  E4: "Fuel Accountability (EMD)", E5: "EMD KPIs & Reports", SM: "SCM Master Data (tanks, fuel trucks)", S1: "Fuel Depot & Dispensing" };
 const ALL_A = Object.fromEntries(Object.keys(MODULES).map((m) => [m, "A"]));
-/** which department a module belongs to (migration 012 module_dept): M* SMD, P* MPD, MD every department */
-export const moduleDept = (m) => (m === "MD" ? null : m.startsWith("M") ? "SMD" : m.startsWith("P") ? "MPD" : null);
+/** which department a module belongs to (migration 013 module_dept): M* SMD, P* MPD, E* EMD, S* SCM, MD every department */
+export const moduleDept = (m) => (m === "MD" ? null : ({ M: "SMD", P: "MPD", E: "EMD", S: "SCM" })[m[0]] || null);
 const BUILT_IN = [   // used only until the first sync brings the server's role table
   ["shipment_clerk", "Shipment Clerk", { M0: "E", M1: "R", M2: "R", M3: "E", M8: "R", M9: "R", M10: "R" }, 0, 0, 0],
   ["vessel_monitoring", "Vessel Monitoring", { M1: "E", M3: "E", M8: "E", M9: "E", M10: "E" }, 0, 0, 0],
@@ -24,7 +26,17 @@ const BUILT_IN = [   // used only until the first sync brings the server's role 
   ["sy_foreman", "SY Foreman (mine + port)", { P2: "E", P3: "E", P4: "R" }, 0, 0, 0],
   ["pit_checker", "Pit Checker (loading, dump spotting)", { P1: "N", P2: "E", P3: "N", P4: "N" }, 0, 0, 0],
   ["sy_checker", "SY Checker (receiving, LCT bays)", { P1: "N", P2: "E", P3: "N", P4: "N" }, 0, 0, 0],
-  ["dispatcher", "Dispatcher (EMD)", { P1: "E", P2: "E", P3: "E", P4: "E" }, 0, 0, 0],
+  ["dispatcher", "Dispatcher (EMD)", { P1: "E", P2: "E", P3: "E", P4: "E", E1: "E", E2: "E", E3: "", E4: "E", E5: "" }, 0, 0, 0],
+  ["emd_superintendent", "Equipment Maintenance Superintendent", { EM: "E", E1: "A", E2: "A", E3: "A", E4: "A", E5: "A", MD: "E" }, 0, 0, 1],
+  ["rm_supervisor", "Repair & Maintenance Supervisor", { EM: "", E1: "E", E2: "A", E3: "E", E4: "", E5: "" }, 0, 0, 0],
+  ["emd_planner", "Equipment Maintenance Planner", { EM: "E", E1: "E", E2: "E", E3: "E", E4: "E", E5: "R" }, 0, 0, 0],
+  ["chief_mechanic", "Chief Mechanic", { E1: "E", E2: "A", E3: "E", E4: "" }, 0, 0, 0],
+  ["emd_clerk", "EMD Clerk (records, work orders)", { E1: "E", E2: "E", E3: "E", E4: "E" }, 0, 0, 0],
+  ["mechanic", "Mechanic / Auto-electrician / Welder", { E1: "", E2: "E", E3: "E", E4: "N", E5: "N" }, 0, 0, 0],
+  ["scm_superintendent", "SCM Superintendent", { SM: "E", S1: "A", MD: "" }, 0, 0, 1],
+  ["warehouseman", "Warehouseman / Depot Storekeeper", { SM: "", S1: "E" }, 0, 0, 0],
+  ["fuelman", "Fuelman (depot)", { SM: "", S1: "E" }, 0, 0, 0],
+  ["fuel_tender", "Fuel Tender", { SM: "", S1: "E" }, 0, 0, 0],
 ];
 
 function roleDef(code) {
@@ -107,7 +119,9 @@ const DEFAULTS = {
   // Mine Production (migration 012)
   mine_area: { code: null, name: "", remarks: null, active: true },
   mine_block: { area_id: null, block_code: "", ore_class: null, block_state: "open", remarks: null, active: true },
-  equipment_unit: { unit_no: "", equip_type: "dump_truck", owner_contractor_id: null, truck_class: "Standard", rated_payload_t: null, remarks: null, active: true },
+  equipment_unit: { unit_no: "", equip_type: "dump_truck", owner_contractor_id: null, truck_class: "Standard", rated_payload_t: null, remarks: null, active: true,
+    make: null, model: null, serial_no: null, year_built: null, commissioned_on: null, warranty_until: null, warranty_by: null, pm_interval_h: null,
+    last_pm_smr: null, last_pm_on: null, fuel_baseline_lph: null, cpc_fuel: false, accredit_sticker: null, accredit_until: null },
   dump: { name: "", kind: "dump", area_id: null, remarks: null, active: true },
   truck_factor: { truck_class: "Standard", source_kind: "pit", material: "ore", wmt: null, bcm: null, remarks: null, active: true },
   stock_pile: { pile_no: "", yard: "mine", ore_class: null, pile_state: "BUILDING", opened_on: null, closed_on: null, sample_no: null, sampled_on: null,
@@ -122,6 +136,17 @@ const DEFAULTS = {
     misroute_note: null, wmt: null, bcm: null, remarks: null },
   shift_lock: { prod_date: null, shift: "day", area_id: null, verified_by: null, verified_at: null, locked_by: null, locked_at: null, approved_by: null,
     approved_at: null, summary: null, remarks: null },
+  // Equipment Maintenance and SCM fuel (migration 013)
+  unit_status: { unit_id: null, at: null, state: "operating", code: null, wo_id: null, note: null, by_name: null },
+  smr_reading: { unit_id: null, prod_date: null, shift: "day", smr: 0, estimated: false, note: null },
+  work_order: { wo_no: "", unit_id: null, kind: "breakdown", priority: "P1", reported_at: null, reported_by: null, location: null, symptom: null,
+    responded_at: null, repair_started_at: null, repair_ended_at: null, released_at: null, released_by: null, mechanics: null, labour_h: null,
+    parts: null, cause_code: null, work_done: null, pm_level: null, smr: null, checklist: null, wo_state: "open", remarks: null },
+  pm_extension: { unit_id: null, due_smr: 0, extend_to_smr: 0, pct: 0, reason: "", approved_by: null, approved_at: null },
+  fuel_tank: { name: "", kind: "depot_tank", depot: null, capacity_l: null, unit_id: null, remarks: null, active: true },
+  fuel_move: { moved_at: null, kind: "issue", tank_id: null, to_tank_id: null, unit_id: null, litres: 0, meter_before: null, meter_after: null, smr: null,
+    tender: null, operator: null, seal_no: null, ref: null, remarks: null },
+  fuel_dip: { tank_id: null, dip_date: null, dip_l: 0, meter: null, note: null },
   reclaim_instruction: { instr_no: "", issued_on: null, valid_until: null, nomination_id: null, target_ni: null, target_fe: null, lines: [], special: null,
     issued_by: null, received_by: null, instr_state: "issued" },
 };

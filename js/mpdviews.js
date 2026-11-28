@@ -2,6 +2,7 @@
 import * as S from "./store.js";
 import * as M from "./model.js";
 import * as P from "./mpd.js";
+import * as E from "./emd.js";
 import { h, sheet, toast, confirm, field, select, ring, bars, card, chip, isWide } from "./ui.js";
 import { fmt, fmtDay, iso, ms, n0, n2, pct, monthName, local } from "./util.js";
 import { formSheet } from "./forms.js";
@@ -146,7 +147,7 @@ async function lineupSheet(app, l) {
   const fm = select([["", "—"], ...users((u) => ["mine_foreman", "mpd_superintendent"].includes(u.role)).map((u) => [u.id, u.full_name])], l?.foreman_id || "");
   area.disabled = fm.disabled = !ed;
   const unitsEd = rowsEditor([
-    { k: "unit_id", label: "Unit", w: 1.4, opts: () => P.units().map((u) => [u.id, `${u.unit_no} ${P.EQUIP_TYPES.find((t) => t[0] === u.equip_type)?.[1] || ""} · ${P.ownerName(u)}`]) },
+    { k: "unit_id", label: "Unit", w: 1.4, opts: () => P.units().map((u) => [u.id, `${u.unit_no} ${P.EQUIP_TYPES.find((t) => t[0] === u.equip_type)?.[1] || ""} · ${P.ownerName(u)}${E.unitBlock(u.id) ? " – NOT RELEASED" : ""}`]) },
     { k: "operator", label: "Operator", w: 1.2 }, { k: "block_id", label: "Block / face", w: 1, opts: () => P.blocks().map((b) => [b.id, P.blockLabel(b)]) },
     { k: "task", label: "Task", w: 1, opts: P.TASKS }, { k: "destination", label: "Destination", w: 1 },
     { k: "target_wmt", label: "Target ore WMT", w: 0.7, num: true }, { k: "target_waste_wmt", label: "Target waste WMT", w: 0.7, num: true }], P.J(l?.units, []), ed);
@@ -169,6 +170,9 @@ async function lineupSheet(app, l) {
   if (rec.units.some((u) => !u.unit_id)) return toast("Choose the unit on each line", "bad");
   const dup = rec.units.map((u) => u.unit_id).filter((x, i, a) => a.indexOf(x) !== i);
   if (dup.length) return toast(`${S.get("equipment_unit", dup[0])?.unit_no} is on two lines`, "bad");
+  const before = new Set(P.J(l?.units, []).map((u) => u.unit_id));           // EMD-SOP-003: only released units go on the line-up
+  const blocked = rec.units.filter((u) => !before.has(u.unit_id)).map((u) => [u.unit_id, E.unitBlock(u.unit_id)]).filter(([, why]) => why);
+  if (blocked.length) return toast(blocked.map(([id, why]) => `${S.get("equipment_unit", id)?.unit_no}: ${why}`).join(" · "), "bad");
   if (v === "post") rec.posted_at = iso(Date.now());
   if (l) await M.save("shift_lineup", rec, l);
   else await M.save("shift_lineup", { ...rec, prod_date: view.date, shift: view.code });

@@ -56,10 +56,10 @@ export function sheet(title, body, buttons = [{ label: "Close", value: null }], 
         try { localStorage.setItem(SIZES, JSON.stringify(all)); } catch { /* storage full */ }
       }
       document.removeEventListener("keydown", onKey);
-      wrap.classList.remove("open"); setTimeout(() => wrap.remove(), 250); resolve(v);
+      wrap.classList.add("closing"); wrap.classList.remove("open"); setTimeout(() => wrap.remove(), 250); resolve(v);
     };
     const onKey = (e) => {
-      const all = document.querySelectorAll(".sheet-wrap.open"); if (all[all.length - 1] !== wrap) return;
+      const all = document.querySelectorAll(".sheet-wrap:not(.closing)"); if (all[all.length - 1] !== wrap) return;   // top sheet, even mid-opening
       if (e.key === "Escape") { e.preventDefault(); close(null); }
       if (e.key === "Enter" && !e.shiftKey && e.target.tagName === "INPUT" && wrap.contains(e.target)) {
         const p = actions.querySelector(".btn.primary");

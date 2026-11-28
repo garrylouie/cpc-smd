@@ -5,6 +5,9 @@ import { local, esc } from "./util.js";
 
 export const COMPANY = "CENTURY PEAK CORPORATION";
 export const SITE_LINE = "Dinagat Operations · Shipping & Marine Department";
+/** header line names the department that issues the report (rep.dept, else from the report's file stem) */
+const DEPT_LINE = { MPD: "Mine Production Department", EMD: "Equipment Maintenance Department", SCM: "Supply Chain Department" };
+export const siteLine = (rep) => `Dinagat Operations · ${rep?.dept || DEPT_LINE[String(rep?.stem || "").split("_")[0]] || "Shipping & Marine Department"}`;
 const NAVY = "1F3A6E";
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n) => String(n).padStart(2, "0");
@@ -37,7 +40,7 @@ const kvFmt = (b, i, v) => b.fmt[i] || (v instanceof DT ? "dt" : typeof v === "n
 // ---------------------------------------------------------------- preview (HTML)
 export function toHtml(rep) {
   const o = [`<div class="paper ${rep.landscape ? "land" : ""}">`,
-    `<div class="phead"><img src="icons/cpc_logo.png" alt=""><div><b>${COMPANY}</b><br><span>${esc(SITE_LINE)}</span></div></div>`,
+    `<div class="phead"><img src="icons/cpc_logo.png" alt=""><div><b>${COMPANY}</b><br><span>${esc(siteLine(rep))}</span></div></div>`,
     `<h1>${esc(rep.title.toUpperCase())}</h1>`];
   if (rep.subtitle) o.push(`<p class="sub">${esc(rep.subtitle)}</p>`);
   const wm = watermark(rep);
@@ -118,7 +121,7 @@ export async function toPdf(rep) {
   doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(...navy);
   doc.text(COMPANY, W - mr, y + 5, { align: "right" });
   doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(17);
-  doc.text(SITE_LINE.replace("·", "-"), W - mr, y + 9.5, { align: "right" });
+  doc.text(siteLine(rep).replace("·", "-"), W - mr, y + 9.5, { align: "right" });
   y += 17;
   doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.setTextColor(...navy);
   doc.text(rep.title.toUpperCase(), W / 2, y, { align: "center" }); y += 5.5;
@@ -233,7 +236,7 @@ export async function toXlsx(rep) {
   const lg = await logo();
   const img = wb.addImage({ base64: lg.b64, extension: "png" });
   ws.addImage(img, { tl: { col: 0, row: 0 }, ext: { width: Math.round(48 * 1024 / 356), height: 48 } });
-  for (const [text, size, bold] of [[COMPANY, 12, true], [SITE_LINE, 9, false]]) {
+  for (const [text, size, bold] of [[COMPANY, 12, true], [siteLine(rep), 9, false]]) {
     ws.mergeCells(`C${r}:${last}${r}`); put(r, 3, text, { bold, size, color: NAVY, align: "right" }); r++;
   }
   r++;

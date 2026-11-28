@@ -1,14 +1,15 @@
 // Offline store: every table lives in IndexedDB and in memory (a season is a few thousand rows).
 // Same tables and columns as the desktop app and the server.
 const DB_NAME = "cpc_smd";
-const DB_VERSION = 3;                        // v3: Mine Production (MPTS in CPC-DIN)
+const DB_VERSION = 4;                        // v3: Mine Production (MPTS in CPC-DIN)
 
 export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user", "department"];
 export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel", "vessel", "work_shift", "nomination",
   "nomination_eta", "draft_survey_report", "lct_trip", "vessel_position", "shift_attendance", "turnover_report",
   "sof_event", "contractor", "lct_trip_load",
   "mine_area", "mine_block", "equipment_unit", "dump", "truck_factor", "stock_pile", "shift_lineup", "shift_log", "ticket_booklet",
-  "trip_ticket", "shift_lock", "reclaim_instruction"];
+  "trip_ticket", "shift_lock", "reclaim_instruction",
+  "unit_status", "smr_reading", "work_order", "pm_extension", "fuel_tank", "fuel_move", "fuel_dip"];
 const KEY = { app_role_def: "code", department: "code" };
 const EXTRA = ["outbox", "audit", "conflicts", "state"];
 

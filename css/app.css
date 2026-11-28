@@ -140,7 +140,7 @@ select { appearance: none; background-image: url(../icons/chev_down.png); backgr
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 4px; }
 .sheet-head h3 { font-size: 17px; } .x { border: 0; background: none; font-size: 18px; color: var(--muted); padding: 6px; }
 .sheet-body { overflow: auto; padding: 0 16px 8px; }
-.sheet-actions { display: flex; gap: 10px; padding: 10px 16px 14px; border-top: 1px solid var(--track); }
+.sheet-actions { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 16px 14px; border-top: 1px solid var(--track); }
 .sheet-actions .btn { flex: 1; }
 .toast { position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translate(-50%, 20px); opacity: 0; transition: .25s; z-index: 30;
   background: var(--sheet); border: 1px solid var(--card-b); padding: 10px 16px; border-radius: 12px; max-width: 90vw; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
@@ -302,7 +302,7 @@ table.access td { padding: 4px 4px; border-bottom: 1px solid var(--track); } tab
 .cc-x span { flex: 1 1 0; text-align: center; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-x span.best { color: var(--strong); font-weight: 600; }
 .kv div b span.good { color: var(--good); } .kv div b span.bad { color: var(--bad); }
-.kv.kpis { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; }
+.kv.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; }
 @media (min-width: 1024px) {
   .card.smdsum { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; align-items: start; }
   .card.smdsum > h2 { grid-column: 1 / -1; }
@@ -343,3 +343,4 @@ details > summary.fl { cursor: pointer; margin: 10px 0 6px; }
 .shiftbar .btn { flex: 0 0 auto; width: auto; }
 table.cyc th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px; border-bottom: 1px solid var(--card-b); }
 table.cyc td:nth-child(n+2), table.cyc th:nth-child(n+2) { text-align: right; white-space: nowrap; }
+.list + .btn, .kv.kpis + .list { margin-top: 8px; } table.cyc tr.tap { cursor: pointer; } table.cyc tr.tap:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
