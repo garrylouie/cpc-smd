@@ -59,7 +59,7 @@ export function sheet(title, body, buttons = [{ label: "Close", value: null }], 
       wrap.classList.remove("open"); setTimeout(() => wrap.remove(), 250); resolve(v);
     };
     const onKey = (e) => {
-      if (document.querySelector(".sheet-wrap:last-of-type") !== wrap) return;
+      const all = document.querySelectorAll(".sheet-wrap.open"); if (all[all.length - 1] !== wrap) return;
       if (e.key === "Escape") { e.preventDefault(); close(null); }
       if (e.key === "Enter" && !e.shiftKey && e.target.tagName === "INPUT" && wrap.contains(e.target)) {
         const p = actions.querySelector(".btn.primary");

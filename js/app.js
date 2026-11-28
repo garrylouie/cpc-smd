@@ -10,14 +10,14 @@ import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser,
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.4.0";
+const VERSION = "2.4.1";
 const ROUTES = {
   summary: ["Dashboard summary", V.summary], alerts: ["Alerts", V3.alertsView], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
   issues: ["Sync issues", V.issues], noms: ["Nominations", V2.noms], survey: ["Draft survey", V2.survey],
   reports: ["Reports", V2.reports], master: ["Master data", V2.master], users: ["Users & roles", V2.users], audit: ["Audit trail", V2.audit],
 };
-const ICONS = { summary: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+const ICONS = { alerts: "M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0", dept: "M4 18a8 8 0 1 1 16 0M12 18l4-5M4 18h16", summary: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
   lct: "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5", shift: "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6",
   survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
   approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
@@ -28,7 +28,7 @@ const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: [
 /** department dashboards other than SMD: route d_<code> */
 const DEPT_ROUTE = /^d_([A-Z]{3})$/;
 const routeOk = (r) => !!ROUTES[r] || (DEPT_ROUTE.test(r) && V.myDepts().some((d) => d.code === r.slice(2)));
-const routeTitle = (r) => ROUTES[r]?.[0] || `${S.get("department", r.slice(2))?.name || r.slice(2)} Dashboard`;
+const routeTitle = (r) => ROUTES[r]?.[0] || (isWide() ? `${S.get("department", r.slice(2))?.name || r.slice(2)} Dashboard` : `${r.slice(2)} Dashboard`);
 const routeView = (r) => ROUTES[r]?.[1] || ((root, a) => V.deptHome(root, a, r.slice(2)));
 /** which department a screen belongs to (sidebar opens that department) */
 const SMD_ROUTES = ["home", "noms", "sof", "survey", "lct", "anchorage", "shift", "reports"];
@@ -39,16 +39,28 @@ function homeRoute() {
   if (ds.length !== 1) return "summary";
   return ds[0].code === "SMD" ? "home" : `d_${ds[0].code}`;
 }
-/** bottom bar per role: Home, three most-used screens of this role, More */
+/** phone bottom bar follows the department in use:
+ *  [Summary] · department home · its most-used screens for this person · More  (at most 5 buttons) */
+let navDept = null;
 function navRoutes() {
-  const mods = [["sof", ["M1"]], ["lct", ["M3"]], ["survey", ["M2"]], ["shift", ["M9", "M10"]], ["noms", ["M0"]]];
-  const cand = M.isApprover() ? ["approvals"] : [];
-  for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
-  for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
-  cand.push("reports");
-  const first = homeRoute();
-  if (first === "summary" && M.inDept("SMD")) cand.unshift("home");        // SMD dashboard next to the summary
-  return [first, ...cand.filter((r) => M.inDept("SMD") || r === "approvals").slice(0, 3), "more"];
+  const ds = V.myDepts();
+  const multi = ds.length > 1;
+  const here = deptOfRoute(app.route);
+  if (here) navDept = here;
+  if (!navDept || !ds.some((d) => d.code === navDept)) navDept = ds.some((d) => d.code === "SMD") ? "SMD" : ds[0]?.code || null;
+  const out = multi ? ["summary"] : [];
+  if (navDept === "SMD") {
+    const mods = [["sof", ["M1"]], ["lct", ["M3"]], ["survey", ["M2"]], ["shift", ["M9", "M10"]], ["noms", ["M0"]]];
+    const cand = M.isApprover() ? ["approvals"] : [];
+    for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
+    for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
+    cand.push("reports");
+    out.push("home", ...cand.slice(0, multi ? 2 : 3));
+  } else if (navDept) {
+    out.push(`d_${navDept}`, "alerts");
+    if (M.isApprover()) out.push("approvals");
+  }
+  return [...out, "more"];
 }
 
 const app = {
@@ -106,7 +118,9 @@ async function boot() {
   window.addEventListener("resize", () => { if (isWide() !== wasWide) { wasWide = isWide(); render(); } });
   window.addEventListener("online", () => { M.ctx.online = true; doSync(false); paintTop(); });
   window.addEventListener("offline", () => { M.ctx.online = false; paintTop(); });
-  window.addEventListener("hashchange", () => { const r = (location.hash || "").slice(1); app.route = routeOk(r) ? r : homeRoute(); render(); });
+  window.addEventListener("hashchange", () => {
+    for (const x of document.querySelectorAll(".sheet-wrap.open .sheet-head .x")) x.click();      // leaving the screen closes its forms
+    const r = (location.hash || "").slice(1); app.route = routeOk(r) ? r : homeRoute(); render(); });
   const off = offlineUser();
   const me = off && S.get("app_user", off.user_id);
   if (M.ctx.cloud.session && me && me.active) return start(me);
@@ -354,9 +368,10 @@ function svgIcon(d) {
 }
 function nav() {
   return h("nav", { class: "nav", id: "nav" }, navRoutes().map((r) => {
-    const label = r === "summary" ? "Summary" : r === "home" ? (homeRoute() === "home" ? "Home" : "SMD") : r === "more" ? "More"
-      : DEPT_ROUTE.test(r) ? "Home" : LABEL[r];
-    return h("button", { "data-r": r, onclick: () => app.go(r) }, svgIcon(ICONS[r] || ICONS.home), label);
+    const label = r === "summary" ? "Summary" : r === "home" ? "SMD" : r === "more" ? "More" : r === "alerts" ? "Alerts"
+      : DEPT_ROUTE.test(r) ? r.slice(2) : LABEL[r];
+    return h("button", { "data-r": r, onclick: () => app.go(r) }, h("span", { class: "pill" }, svgIcon(ICONS[DEPT_ROUTE.test(r) ? "dept" : r] || ICONS.home),
+      r === "alerts" ? h("span", { class: "nbadge", hidden: true }) : null), h("span", { class: "nl" }, label));
   }));
 }
 
@@ -371,7 +386,8 @@ async function paintTop(state) {
   const label = state === "syncing" ? "Syncing…" : !navigator.onLine ? `Offline${pend ? " · " + pend : ""}` : pend ? `${pend} to send` : "Synced";
   top.innerHTML = "";
   top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
-    h("div", { class: "tt" }, h("h1", {}, routeTitle(app.route)), h("div", { class: "sub" }, app.nom() && SMD_ROUTES.includes(app.route) ? M.nomLabel(app.nom()) : "CPC Dinagat Operations")),
+    h("div", { class: "tt" }, h("h1", {}, routeTitle(app.route)), h("div", { class: "sub" }, app.nom() && SMD_ROUTES.includes(app.route) ? M.nomLabel(app.nom())
+      : DEPT_ROUTE.test(app.route) ? (S.get("department", app.route.slice(2))?.name || "") : "CPC Dinagat Operations")),
     h("button", { class: `bell ${alertCount ? "has" : ""} ${alertCrit ? "crit" : ""}`.trim(), title: "Alerts", "aria-label": `Alerts: ${alertCount}`,
       onclick: () => app.go("alerts") }, svgIcon("M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0"),
       alertCount ? h("span", { class: "n" }, alertCount > 99 ? "99+" : String(alertCount)) : null),
@@ -410,13 +426,16 @@ async function render() {
     }
     if (navRoutes().join() !== navKey) { navKey = navRoutes().join(); document.getElementById("nav").replaceWith(nav()); }   // role changed
     const inNav = navRoutes();
-    for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.r === app.route ||
-      (b.dataset.r === "more" && !inNav.includes(app.route)));
+    const inMore = !inNav.includes(app.route) && !SMD_ROUTES.includes(app.route) && !DEPT_ROUTE.test(app.route) && !["summary", "alerts"].includes(app.route);
+    const owner = inNav.includes(app.route) ? app.route : SMD_ROUTES.includes(app.route) ? "home" : inMore ? "more" : null;
+    for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.r === owner);
     try {
       const list = A.alerts();
       alertCount = A.badgeCount(list); alertCrit = list.some((a) => a.level === "crit");
       if (Date.now() - lastNotify > 60e3) { lastNotify = Date.now(); V3.notifyNew(list); }
     } catch (e) { console.error(e); alertCount = 0; }
+    const nb = document.querySelector("#nav .nbadge");
+    if (nb) { nb.hidden = !alertCount; nb.textContent = alertCount > 9 ? "9+" : String(alertCount); }
     await paintTop();
     paintPicker();
     const dep = deptOfRoute(app.route);
