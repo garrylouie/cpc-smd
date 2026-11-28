@@ -41,7 +41,7 @@ export async function openReport(rep) {
 
 // ================================================================ M0 nominations
 function nomFields() {
-  const S1 = "Shipment & cargo", P = "Ship particulars", C = "Commercial / laytime";
+  const S1 = "Shipment & cargo", P = "Vessel", C = "Commercial / laytime";
   return [
     { k: "shipment_no", label: "Shipment no.", req: true, section: S1, ph: "e.g. SH01" },
     { k: "season", label: "Season", type: "int", req: true, dflt: () => noms.season || local(Date.now()).y, section: S1 },
@@ -52,19 +52,10 @@ function nomFields() {
     { k: "max_intake_mt", label: "Max cargo intake (MT)", type: "float", section: S1, hint: "Subject to master's final stowage plan" },
     { k: "stowage_plan_wmt", label: "Stowage plan (WMT)", type: "float", section: S1 },
     { k: "bl_qty_wmt", label: "BL quantity (WMT, final)", type: "float", section: S1 },
-    { k: "imo_no", label: "IMO number", req: true, section: P, hint: "A vessel already on record fills in its particulars" },
-    { k: "name", label: "Vessel name", req: true, section: P }, { k: "vessel_type", label: "Type", dflt: "Bulk carrier", section: P },
-    { k: "flag", label: "Flag", section: P }, { k: "year_built", label: "Year built", type: "int", section: P },
-    { k: "class_society", label: "Class", section: P }, { k: "dwt_mt", label: "DWT summer (MT)", type: "float", section: P },
-    { k: "summer_draft_m", label: "Summer draft (m)", type: "float", section: P }, { k: "tpc_mt", label: "TPC at summer draft (MT)", type: "float", section: P },
-    { k: "grt", label: "GRT (international)", type: "float", section: P }, { k: "nrt", label: "NRT (international)", type: "float", section: P },
-    { k: "loa_m", label: "LOA (m)", type: "float", section: P }, { k: "lbp_m", label: "LBP (m)", type: "float", section: P },
-    { k: "beam_m", label: "Beam, extreme (m)", type: "float", section: P }, { k: "depth_moulded_m", label: "Depth moulded (m)", type: "float", section: P },
-    { k: "holds", label: "Holds", type: "int", section: P }, { k: "hatches", label: "Hatches", type: "int", section: P },
-    { k: "cranes_no", label: "Cranes (no.)", type: "int", section: P, hint: "Used for the crane-breakdown count factor" },
-    { k: "crane_swl_t", label: "Crane SWL (t)", type: "float", section: P }, { k: "grabs_no", label: "Grabs (no.)", type: "int", section: P },
-    { k: "grab_cbm", label: "Grab size (m³)", type: "float", section: P }, { k: "grab_type", label: "Grab type", section: P, ph: "e.g. electro-hydraulic" },
-    { k: "gear_notes", label: "Gear notes", type: "textarea", section: P },
+    { k: "vessel_id", label: "Vessel (enrolled in Master data → Vessels)", type: "choice", req: true, section: P,
+      opts: () => S.live("vessel").filter((v) => v.active !== false).sort((a, b) => (a.name || "").localeCompare(b.name || ""))
+        .map((v) => [v.id, `${v.name} · IMO ${v.imo_no}${v.vessel_state === "not_accepted" ? " – NOT ACCEPTED" : v.vessel_state === "review" ? " – for review" : ""}`]),
+      hint: "Particulars come from the vessel record and are kept with this voyage" },
     { k: "cp_load_rate_wmt_day", label: "C/P load rate (WMT/day)", type: "float", req: true, section: C },
     { k: "dem_rate_usd_day", label: "Demurrage rate (USD PDPR)", type: "float", req: true, section: C },
     { k: "can_test_factor", label: "Can test count factor (per contract)", type: "float", req: true, dflt: 0.25, section: C, hint: "0.25 = can test counts 25%" },
@@ -82,7 +73,9 @@ export function noms(root, app) {
   root.append(h("div", { class: "seg", style: "margin:8px 0" }, seasons.slice(0, 4).map((s) =>
     h("button", { class: noms.season === s ? "on" : "", onclick: () => { noms.season = s; app.refresh(); } }, String(s)))));
   const list = h("div", { class: "list cols" });
-  for (const n of all.filter((x) => x.season === noms.season).sort((a, b) => String(a.shipment_no).localeCompare(b.shipment_no))) {
+  const ofSeason = all.filter((x) => x.season === noms.season).sort((a, b) => String(a.shipment_no).localeCompare(b.shipment_no));
+  for (const n of [...ofSeason.filter((x) => x.state !== "cancelled"), ...ofSeason.filter((x) => x.state === "cancelled")]) {
+    if (n.state === "cancelled" && !list.querySelector(".daygroup")) list.append(h("div", { class: "daygroup span-all" }, "Cancelled (not counted)"));
     list.append(h("div", { class: "item tap", onclick: () => nomSheet(app, n) },
       h("div", { class: "row1" }, h("span", { class: "t" }, M.nomShort(n)), chip(cap(n.state))),
       h("div", { class: "muted" }, [n.eta ? `ETA ${fmt(n.eta)}` : null, `${n0(M.cargoQty(n))} WMT`, n.voyage_no ? `Voy ${n.voyage_no}` : null].filter(Boolean).join(" · ")),
@@ -107,29 +100,27 @@ async function nomSheet(app, n) {
     etas.length ? h("div", {}, h("div", { class: "daygroup" }, "ETA history"),
       etas.map((e) => h("div", { class: "muted" }, `${fmt(e.eta)} · received ${fmt(e.received_at)}${e.source ? " · " + e.source : ""}`))) : null);
   const canEd = M.canEdit("M0");
-  const act = await sheet(M.nomShort(n), body, [{ label: "Assessment", value: "assess" }, { label: "Open", value: "open" },
-    ...(canEd ? [{ label: "Edit", kind: "primary", value: "edit" }] : [])]);
+  const act = await sheet(M.nomShort(n), body, [...(M.canDelete() ? [{ label: "Delete", kind: "danger", value: "del" }] : []),
+    { label: "Assessment", value: "assess" }, { label: "Open", value: "open" }, ...(canEd ? [{ label: "Edit", kind: "primary", value: "edit" }] : [])]);
+  if (act === "del") return deleteNomination(app, n);
   if (act === "open") { app.pick(n.id); app.go("home"); }
   if (act === "assess") assessmentSheet(v);
   if (act === "edit") { if (!M.canChange(n)) return notEditable(n); editNomination(app, n); }
 }
 
 export async function editNomination(app, n) {
-  const v = n ? M.vesselOf(n) || {} : {};
-  const vals = n ? { ...n, ...Object.fromEntries(M.VESSEL_FIELDS.map((k) => [k, v[k]])) } : {};
-  if (n && !M.imoValid(vals.imo_no)) vals.imo_no = "";          // placeholder from the 2026 import: enter the real IMO
+  if (!S.live("vessel").some((v) => v.active !== false)) {
+    const go = await confirm("Enrol the vessel first", "A vessel is nominated from Master data → Vessels. Enrol it there with its IMO number and particulars.", "Open Vessels");
+    if (go) { master.tab = "vessel"; app.go("master"); }
+    return;
+  }
+  const vals = n ? { ...n } : {};
   const res = await formSheet(n ? `Edit ${n.shipment_no}` : "New nomination", nomFields(), vals, {
-    onBuild: (f) => {
-      f.inputs.imo_no.addEventListener("change", () => {
-        const found = M.vesselByImo(f.inputs.imo_no.value.trim());
-        if (!found) return;
-        for (const k of M.VESSEL_FIELDS) if (found[k] != null && f.inputs[k]) f.inputs[k].value = found[k];
-        toast(`Particulars of ${found.name} filled in`);
-      });
-    },
     validate: (x) => {
       const e = [];
-      if (!M.imoValid(x.imo_no)) e.push("IMO number must be 7 digits with a valid check digit.");
+      const v = S.get("vessel", x.vessel_id);
+      if (!v) e.push("Choose the vessel (enrol it first in Master data → Vessels).");
+      else if (v.vessel_state === "not_accepted" && (!n || n.vessel_id !== v.id)) e.push(`${v.name} is not accepted for nomination: ${v.accept_remarks || "see the vessel record"}.`);
       if (x.can_test_factor != null && !(x.can_test_factor >= 0 && x.can_test_factor <= 1)) e.push("Can test factor must be between 0 and 1.");
       if (x.laytime_start_override && !x.laytime_start_override_reason) e.push("Give the reason / agreement for the agreed laytime start.");
       if (S.live("nomination").some((o) => o.shipment_no === x.shipment_no && o.season === x.season && (!n || o.id !== n.id)))
@@ -142,6 +133,34 @@ export async function editNomination(app, n) {
   toast(n ? "Nomination saved" : "Nomination added", "good");
   if (!n) app.pick(saved.id);
   app.refresh(true);
+}
+
+/** reason box for every delete (kept in the audit trail) */
+export async function deleteReason(title, text) {
+  const r = await formSheet(title, [{ k: "reason", label: "Reason for delete (kept in the audit trail)", type: "textarea", req: true }], {},
+    { intro: h("p", { class: "muted" }, text), okLabel: "Delete" });
+  return r?.action === "ok" ? r.values.reason : null;
+}
+const TABLE_NAME = { sof_event: "SOF event", draft_survey_report: "draft survey / daily update", lct_trip: "LCT / barge trip", lct_trip_load: "LCT load",
+  vessel_position: "anchorage position", turnover_report: "turnover report", shift_attendance: "attendance", nomination: "nomination", trip_ticket: "trip ticket",
+  shift_lineup: "line-up", shift_log: "shift log", unit_status: "unit status", work_order: "work order", fuel_move: "fuel move", fuel_dip: "dip",
+  smr_reading: "SMR reading", stock_pile: "stockpile", equipment_unit: "equipment unit", mine_block: "block", ticket_booklet: "booklet", reclaim_instruction: "reclaim instruction" };
+const usedText = (used) => used.map(([t, k]) => `${k} ${TABLE_NAME[t] || t.replace(/_/g, " ")}${k > 1 ? "s" : ""}`).join(", ");
+async function deleteNomination(app, n) {
+  const used = M.usedBy(n.id, ["nomination_eta"]);
+  if (used.length) {
+    const c = await confirm("Cannot delete", `${M.nomShort(n)} already has ${usedText(used)}. Deleting it would orphan the laytime records – cancel the nomination instead (it leaves the active list and the shipment counts).`, "Set Cancelled");
+    if (!c) return;
+    if (!M.canChange(n)) return notEditable(n);
+    await M.save("nomination", { state: "cancelled" }, n); toast(`${n.shipment_no} cancelled`, "good"); app.refresh(true);
+    return;
+  }
+  const reason = await deleteReason(`Delete ${M.nomShort(n)}`, "The nomination and its ETA history leave every list and dashboard. The audit trail keeps the record.");
+  if (!reason) return;
+  for (const e of M.etaHistory(n.id)) await M.softDelete("nomination_eta", e, reason);
+  await M.softDelete("nomination", n, reason);
+  if (app.nom()?.id === n.id) app.pick(null);
+  toast(`${n.shipment_no} deleted`, "good"); app.refresh(true);
 }
 
 async function assessmentSheet(v) {
@@ -379,6 +398,33 @@ const MASTER = {
     sort: (a, b) => a.name.localeCompare(b.name), title: (c) => c.name,
     sub: (c) => `${CRAFT_TYPES.find((t) => t[0] === c.craft_type)?.[1] || c.craft_type}${c.capacity_mt ? ` · ${n0(c.capacity_mt)} MT` : ""}` +
       ([c.idx_loading_h, c.idx_travel_out_h, c.idx_unloading_h, c.idx_travel_back_h].every((v) => v != null) ? ` · index cycle ${n2(c.idx_loading_h + c.idx_travel_out_h + c.idx_unloading_h + c.idx_travel_back_h)} h` : "") },
+  vessel: { dept: "SMD", mod: "M0", label: "Vessels", fields: [
+    { k: "imo_no", label: "IMO number", req: true, section: "Vessel", hint: "7 digits with check digit; one record per IMO" },
+    { k: "name", label: "Vessel name", req: true }, { k: "vessel_type", label: "Type", dflt: "Bulk carrier" }, { k: "flag", label: "Flag" },
+    { k: "year_built", label: "Year built", type: "int" }, { k: "class_society", label: "Class" },
+    { k: "dwt_mt", label: "DWT summer (MT)", type: "float", section: "Dimensions & tonnage" }, { k: "summer_draft_m", label: "Summer draft (m)", type: "float" },
+    { k: "tpc_mt", label: "TPC at summer draft (MT)", type: "float" }, { k: "grt", label: "GRT (international)", type: "float" },
+    { k: "nrt", label: "NRT (international)", type: "float" }, { k: "loa_m", label: "LOA (m)", type: "float" }, { k: "lbp_m", label: "LBP (m)", type: "float" },
+    { k: "beam_m", label: "Beam, extreme (m)", type: "float" }, { k: "depth_moulded_m", label: "Depth moulded (m)", type: "float" },
+    { k: "holds", label: "Holds", type: "int", section: "Holds & gear" }, { k: "hatches", label: "Hatches", type: "int" },
+    { k: "cranes_no", label: "Cranes (no.)", type: "int", hint: "Used for the crane-breakdown count factor" }, { k: "crane_swl_t", label: "Crane SWL (t)", type: "float" },
+    { k: "grabs_no", label: "Grabs (no.)", type: "int" }, { k: "grab_cbm", label: "Grab size (m³)", type: "float" },
+    { k: "grab_type", label: "Grab type", ph: "e.g. electro-hydraulic" }, { k: "gear_notes", label: "Gear notes", type: "textarea" },
+    { k: "vessel_state", label: "Acceptance for nomination", type: "choice", req: true, section: "Acceptance",
+      opts: [["accepted", "Accepted"], ["review", "For review"], ["not_accepted", "Not accepted"]], dflt: "review",
+      hint: "Based on the vessel's past performance at CPC; Not accepted blocks new nominations" },
+    { k: "accept_remarks", label: "Acceptance remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.name || "").localeCompare(b.name || ""), title: (v) => v.name,
+    sub: (v) => [`IMO ${M.imoValid(v.imo_no) ? v.imo_no : `${v.imo_no || "–"} – enter the real IMO`}`, v.dwt_mt ? `${n0(v.dwt_mt)} DWT` : null,
+      v.cranes_no != null ? `${v.cranes_no} cranes` : null, ({ accepted: "Accepted", review: "For review", not_accepted: "NOT ACCEPTED" })[v.vessel_state] || null].filter(Boolean).join(" · "),
+    validate: (x, row) => {
+      const e = [];
+      if (!M.imoValid(x.imo_no)) e.push("IMO number must be 7 digits with a valid check digit.");
+      if (S.live("vessel").some((o) => o.imo_no === x.imo_no && (!row || o.id !== row.id))) e.push(`IMO ${x.imo_no} is already enrolled.`);
+      if (x.vessel_state === "not_accepted" && !x.accept_remarks) e.push("Give the reason the vessel is not accepted.");
+      return e;
+    },
+    actions: [{ label: "Past performance", value: "assess", run: (row) => assessmentSheet(row) }] },
   contractor: { label: "Contractors", fields: [{ k: "name", label: "Contractor name", req: true }, { k: "contact_person", label: "Contact person" },
     { k: "phone", label: "Phone" }, { k: "rate_php_per_tl", label: "Rate per truckload (PHP)", type: "float" }, { k: "contract_no", label: "Contract no." },
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
@@ -420,12 +466,25 @@ async function editMaster(app, table, row) {
   const spec = MASTER[table];
   const ed = (spec.mods || [spec.mod || "MD"]).some((m) => M.canEdit(m)) && (!row || M.canChange(row));
   const res = await formSheet(row ? spec.title(row) : `New – ${spec.label}`, spec.fields, row || {}, {
-    readOnly: !ed, extra: ed && row ? [{ label: "Delete", kind: "danger", value: "del" }] : [],
+    readOnly: !ed, extra: [...(M.canDelete() && row ? [{ label: "Delete", kind: "danger", value: "del" }] : []),
+      ...(row ? (spec.actions || []).map((x) => ({ label: x.label, value: x.value })) : [])],
     validate: spec.validate ? (x) => spec.validate(x, row) : null,
   });
   if (!res) return;
+  const act = (spec.actions || []).find((x) => x.value === res.action);
+  if (act) return act.run(row);
   if (res.action === "del") {
-    if (await confirm("Delete", `Delete ${spec.title(row)}? Past records keep it.`, "Delete", "danger")) { await M.softDelete(table, row); toast("Deleted"); app.refresh(true); }
+    const used = M.usedBy(row.id);
+    if (used.length) {
+      if ("active" in row || spec.fields.some((f) => f.k === "active")) {
+        if (await confirm("Cannot delete", `${spec.title(row)} is used by ${usedText(used)}. Set it inactive instead: it leaves the pick lists and past records keep it.`, "Set inactive")) {
+          await M.save(table, { active: false }, row); toast(`${spec.title(row)} set inactive`, "good"); app.refresh(true);
+        }
+      } else await confirm("Cannot delete", `${spec.title(row)} is used by ${usedText(used)}.`, "OK");
+      return;
+    }
+    const reason = await deleteReason(`Delete ${spec.title(row)}`, `${spec.label}: the record leaves every list and dashboard. The audit trail keeps it.`);
+    if (reason) { await M.softDelete(table, row, reason); toast("Deleted", "good"); app.refresh(true); }
     return;
   }
   if (res.action !== "ok") return;

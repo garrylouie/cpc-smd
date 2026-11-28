@@ -104,9 +104,9 @@ export function alerts() {
       }
       const v = M.vesselOf(n);
       if (!v || !M.imoValid(v.imo_no)) add({ id: `mn-${n.id}-imo`, level: "info", kind: "missing", nomId: n.id, title: `${label}: IMO number not entered`,
-        detail: "Ship particulars", target: { kind: "nom", nomId: n.id, field: "IMO number" } });
+        detail: "Master data → Vessels", target: { kind: "route", route: "master" } });
       else if (!v.cranes_no) add({ id: `mn-${n.id}-cranes`, level: "info", kind: "missing", nomId: n.id, title: `${label}: number of cranes not entered`,
-        detail: "Needed for the crane-breakdown factor", target: { kind: "nom", nomId: n.id, field: "Cranes (no.)" } });
+        detail: "Master data → Vessels · needed for the crane-breakdown factor", target: { kind: "route", route: "master" } });
     }
     if (fixSof) {
       const has = (m) => ev.some((e) => e.milestone === m);

@@ -101,11 +101,12 @@ const DEFAULTS = {
     acknowledged_by: null, acknowledged_at: null },
   vessel: { imo_no: "", name: "", vessel_type: null, flag: null, year_built: null, class_society: null, dwt_mt: null,
     summer_draft_m: null, tpc_mt: null, grt: null, nrt: null, loa_m: null, lbp_m: null, beam_m: null, depth_moulded_m: null,
-    holds: null, hatches: null, cranes_no: null, crane_swl_t: null, grabs_no: null, grab_cbm: null, grab_type: null, gear_notes: null },
+    holds: null, hatches: null, cranes_no: null, crane_swl_t: null, grabs_no: null, grab_cbm: null, grab_type: null, gear_notes: null,
+    vessel_state: "review", accept_remarks: null, active: true },
   nomination: { shipment_no: "", season: null, vessel_id: null, voyage_no: null, buyer: null, nomination_date: null,
     state: "nominated", eta: null, max_intake_mt: null, stowage_plan_wmt: null, bl_qty_wmt: null, cp_load_rate_wmt_day: null,
     dem_rate_usd_day: null, despatch_pct: 0.5, can_test_factor: 0.25, grace_hours: 12, laytime_start_override: null,
-    laytime_start_override_reason: null, laytime_end_override: null, migrated: false, approved_by: null, approved_at: null },
+    laytime_start_override_reason: null, laytime_end_override: null, migrated: false, approved_by: null, approved_at: null, vessel_snapshot: null },
   nomination_eta: { nomination_id: null, eta: null, received_at: null, source: null },
   draft_survey_report: { nomination_id: null, report_no: null, survey_as_of: null, loaded_today_wmt: 0, truckloads_today: null,
     weather: null, sea_condition: null, etc_remarks: null },
@@ -152,7 +153,7 @@ const DEFAULTS = {
 };
 
 /** create (no id) or update a row: stamps it, queues it for upload and writes the audit trail */
-export async function save(table, fields, existing = null) {
+export async function save(table, fields, existing = null, note = null) {
   const now = nowIso();
   const u = ctx.user?.id || null;
   let row, action;
@@ -169,12 +170,31 @@ export async function save(table, fields, existing = null) {
   delete row.server_updated_at;
   const changed = existing ? Object.fromEntries(Object.keys(fields).map((k) => [k, existing[k]])) : null;
   const audit = { site_id: ctx.site_id, table_name: table, row_id: row.id, action,
-                  old_values: changed ? JSON.stringify(changed) : null, new_values: JSON.stringify(fields),
+                  old_values: changed ? JSON.stringify(changed) : null, new_values: JSON.stringify(note ? { ...fields, ...note } : fields),
                   changed_by: u, device_id: ctx.device, changed_at: now };
   await S.writeLocal(table, row, audit);
   return row;
 }
-export const softDelete = (table, row) => save(table, { deleted_at: nowIso() }, row);
+export const softDelete = (table, row, reason = null) => save(table, { deleted_at: nowIso() }, row, reason ? { delete_reason: reason } : null);
+/** OM, RM and IT Supervisor (the Admins) delete nominations and master data (migration 014) */
+export const canDelete = () => canManage();
+/** live records that point at row id `id` (any *_id field, or inside a JSON list), grouped by table */
+export function usedBy(id, skip = []) {
+  const out = [];
+  for (const t of S.SYNCED) {
+    if (skip.includes(t)) continue;
+    let k = 0;
+    for (const r of S.live(t)) {
+      if (r.id === id) continue;
+      for (const [f, v] of Object.entries(r)) {
+        if (f === "id" || f === "site_id" || f.endsWith("_by")) continue;
+        if (v === id || (v && typeof v === "object" && JSON.stringify(v).includes(`"${id}"`)) || (typeof v === "string" && v.length > 40 && v.includes(`"${id}"`))) { k++; break; }
+      }
+    }
+    if (k) out.push([t, k]);
+  }
+  return out;
+}
 export const payloadColumns = (table, row) => {
   const cols = new Set([...SYNC_COLS, ...Object.keys(DEFAULTS[table] || {}), ...Object.keys(row)]);
   cols.delete("server_updated_at");
@@ -190,7 +210,13 @@ export const SHIFT_REASONS = { charterer_buyer_request: "Charterer / buyer reque
   master_decision: "Master's decision", port_authority: "Port / authority", other: "Other" };
 
 export const cargoQty = (n) => n.bl_qty_wmt || n.stowage_plan_wmt;
-export const vesselOf = (n) => S.get("vessel", n?.vessel_id);
+/** the vessel of a nomination; a completed or sailed shipment keeps the particulars it had on that voyage (014 vessel_snapshot) */
+export const FROZEN_STATES = ["completed", "sailed"];
+export const vesselOf = (n) => {
+  const v = S.get("vessel", n?.vessel_id);
+  const snap = n?.vessel_snapshot ? J(n.vessel_snapshot, null) : null;
+  return snap && FROZEN_STATES.includes(n.state) ? { ...(v || {}), ...snap, id: v?.id ?? n.vessel_id } : v;
+};
 export const nomLabel = (n) => `${n.shipment_no} – ${vesselOf(n)?.name || "?"} (${n.season})`;
 export const categories = () => S.all("activity_category").filter((c) => c.active !== false).sort((a, b) => a.sort_order - b.sort_order);
 export const category = (code) => S.all("activity_category").find((c) => c.code === code);
@@ -475,18 +501,16 @@ export function imoValid(imo) {
 }
 export const vesselByImo = (imo) => S.live("vessel").find((v) => v.imo_no === imo) || null;
 
-/** new or edited nomination: vessel particulars (by IMO), nomination, ETA history — like the desktop */
+/** new or edited nomination: the vessel comes from Master data (014); its particulars are copied onto the nomination
+ *  and stay frozen once the shipment is completed or sailed; ETA history as before */
+export const pickVessel = (v) => Object.fromEntries(VESSEL_FIELDS.map((k) => [k, v?.[k] ?? null]));
 export async function saveNomination(nom, vals) {
-  let v = vesselByImo(vals.imo_no);
-  const cur = nom ? vesselOf(nom) : null;
-  if (!v && cur && !imoValid(cur.imo_no)) v = cur;          // migrated vessel with a placeholder IMO: record the real one
-  const vf = {};
-  for (const k of VESSEL_FIELDS) if (vals[k] != null || k === "name") vf[k] = vals[k] ?? null;
-  if (!v) v = await save("vessel", vf);
-  else if (VESSEL_FIELDS.some((k) => k in vf && (vf[k] ?? null) !== (v[k] ?? null))) v = await save("vessel", vf, v);
+  const v = S.get("vessel", vals.vessel_id);
+  if (!v) throw new Error("Choose an enrolled vessel");
   const nf = {};
   for (const [k, x] of Object.entries(vals)) if (!VESSEL_FIELDS.includes(k)) nf[k] = x;
-  nf.vessel_id = v.id;
+  const frozen = nom && FROZEN_STATES.includes(nom.state) && nom.vessel_snapshot && nom.vessel_id === v.id;
+  if (!frozen) nf.vessel_snapshot = pickVessel(v);
   nf.despatch_pct = DESPATCH_PCT;
   const oldEta = nom ? nom.eta : null;
   const n = nom ? await save("nomination", nf, nom) : await save("nomination", nf);
