@@ -3,7 +3,8 @@
 // and field that needs the entry (target), which the Alerts page opens.
 import * as S from "./store.js";
 import * as M from "./model.js";
-import { ms, fmt, fmtDay, local, fromLocal, n0 } from "./util.js";
+import { ms, fmt, fmtDay, local, fromLocal, n0, shiftWindow } from "./util.js";
+import * as P from "./mpd.js";
 
 const H = 3600e3, DAY = 864e5;
 /** roles that receive laytime alerts by default; an Admin can add others (right "laytime_alerts") or turn it off per person */
@@ -177,8 +178,39 @@ export function alerts() {
       }
     }
   }
+  if (M.inDept("MPD")) mpdAlerts(add, now);
   const rank = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
+}
+
+/** Mine Production: open loads, unlocked shifts, line-ups, pile sampling and assays (SOP-001, -005, -006, -011) */
+function mpdAlerts(add, now) {
+  const sk = P.shiftNow();
+  if (M.canEdit("P2")) {                                   // ticket numbers skipped between encoded tickets (F-009)
+    const prev = sk.code === "day" ? { date: new Date(Date.parse(`${sk.date}T00:00:00Z`) - DAY).toISOString().slice(0, 10), code: "night" } : { date: sk.date, code: "day" };
+    for (const s2 of [prev, sk]) {
+      const g = P.reconcile(s2.date, s2.code).gaps;
+      if (g.length) add({ id: `mpd-gap-${s2.date}-${s2.code}-${g.join(".")}`, level: "warn", kind: "missing", title: `${g.length} ticket number(s) not encoded – ${P.shiftName(s2.date, s2.code)}`,
+        detail: `#${g.slice(0, 8).join(", #")}${g.length > 8 ? "…" : ""}: encode them, or record them as void.`, target: { kind: "route", route: "tickets" } });
+    }
+  }
+  if (M.canEdit("P4")) {
+    const prev = sk.code === "day" ? { date: new Date(Date.parse(`${sk.date}T00:00:00Z`) - DAY).toISOString().slice(0, 10), code: "night" } : { date: sk.date, code: "day" };
+    if (P.shiftTickets(prev.date, prev.code).length && !P.isLocked(prev.date, prev.code) && P.hoursAfterShift(prev.date, prev.code) > 3)
+      add({ id: `mpd-lock-${prev.date}-${prev.code}`, level: "warn", kind: "missing", title: `Shift ${P.shiftName(prev.date, prev.code)} not locked`,
+        detail: "SOP-011: lock MPTS within 3 h after the shift.", target: { kind: "route", route: "production" } });
+  }
+  if (M.canEdit("P1") && !P.lineupFor(sk.date, sk.code).length && now > ms(shiftWindow(sk.date, sk.code)[0]))
+    add({ id: `mpd-lu-${sk.date}-${sk.code}`, level: "warn", kind: "missing", title: `No line-up for ${P.shiftName(sk.date, sk.code)}`,
+      detail: "SOP-001 §6.3: line-up by D-1 17:00 on F-001.", target: { kind: "route", route: "lineup" } });
+  if (M.canEdit("P3")) {
+    for (const p of P.piles()) {
+      if (p.pile_state === "FOR SAMPLING" && !p.sample_no && p.closed_on && now - ms(`${p.closed_on}T19:00:00`) > 24 * H)
+        add({ id: `mpd-smp-${p.id}`, level: "warn", kind: "missing", title: `${P.pileLabel(p)}: not sampled 24 h after closure`, detail: "SOP-006 §6.5.1", target: { kind: "route", route: "stockyard" } });
+      if (p.pile_state === "FOR SAMPLING" && p.sampled_on && now - ms(`${p.sampled_on}T19:00:00`) > 48 * H)
+        add({ id: `mpd-asy-${p.id}`, level: "warn", kind: "missing", title: `${P.pileLabel(p)}: assay overdue (48 h)`, detail: "SOP-006 §6.5.2 · LAB", target: { kind: "route", route: "stockyard" } });
+    }
+  }
 }
 
 /** number shown on the bell: urgent and warning alerts */

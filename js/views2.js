@@ -4,6 +4,7 @@ import * as S from "./store.js";
 import * as M from "./model.js";
 import * as R from "./reports.js";
 import * as A from "./alerts.js";
+import * as P from "./mpd.js";
 import { toHtml, toPdf, toXlsx, deliver, loadExcelLib } from "./rwriter.js";
 import { formSheet } from "./forms.js";
 import { Offline } from "./cloud.js";
@@ -311,19 +312,51 @@ const GROUPS = [["stevedore", "Stevedore"], ["smd_staff", "SMD staff"]];
 const CRAFT_TYPES = [["lct", "LCT"], ["barge", "Barge"], ["tug", "Tug"], ["tug_and_barge", "Tug & barge"]];
 const dm = (deg, pos) => { const h_ = deg >= 0 ? pos : { N: "S", E: "W" }[pos]; const d = Math.abs(deg); return `${Math.floor(d)}° ${((d - Math.floor(d)) * 60).toFixed(3).padStart(6, "0")}'${h_}`; };
 const MASTER = {
-  personnel: { label: "Personnel", fields: [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position", req: true },
+  // Mine Production (module PM)
+  mine_area: { mod: "PM", label: "Mining areas", fields: [{ k: "name", label: "Area name", req: true }, { k: "code", label: "Code" },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => a.name.localeCompare(b.name), title: (r) => r.name, sub: (r) => r.code || "" },
+  mine_block: { mod: "PM", label: "Blocks", fields: [{ k: "block_code", label: "Block ID", req: true },
+    { k: "area_id", label: "Mining area", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
+    { k: "ore_class", label: "Ore class (GEO marking)", type: "choice", opts: () => P.classOpts(true) },
+    { k: "block_state", label: "Status", type: "choice", req: true, opts: [["open", "Open"], ["partial", "Partial"], ["mined_out", "Mined out (GEO)"]], dflt: "open" },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.block_code || "").localeCompare(b.block_code || "", undefined, { numeric: true }), title: (r) => P.blockLabel(r),
+    sub: (r) => [P.areaName(r.area_id), r.block_state === "mined_out" ? "mined out" : r.block_state].filter(Boolean).join(" · "),
+    validate: (x, row) => (S.live("mine_block").some((o) => o.block_code === x.block_code && o.area_id === x.area_id && (!row || o.id !== row.id)) ? [`Block ${x.block_code} already exists in that area.`] : []) },
+  equipment_unit: { mod: "PM", label: "Equipment units", fields: [{ k: "unit_no", label: "Unit no.", req: true },
+    { k: "equip_type", label: "Type", type: "choice", req: true, opts: P.EQUIP_TYPES, dflt: "dump_truck" },
+    { k: "owner_contractor_id", label: "Owner (blank = CPC)", type: "choice", opts: () => M.contractors().map((c) => [c.id, c.name]) },
+    { k: "truck_class", label: "Truck class (for truck factor)", dflt: "Standard" }, { k: "rated_payload_t", label: "Rated payload (t)", type: "float" },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.unit_no || "").localeCompare(b.unit_no || "", undefined, { numeric: true }), title: (r) => r.unit_no,
+    sub: (r) => [P.EQUIP_TYPES.find((t) => t[0] === r.equip_type)?.[1], P.ownerName(r), P.TRUCKS.includes(r.equip_type) ? r.truck_class : null].filter(Boolean).join(" · "),
+    validate: (x, row) => (S.live("equipment_unit").some((o) => o.unit_no.toLowerCase() === (x.unit_no || "").toLowerCase() && (!row || o.id !== row.id)) ? [`${x.unit_no} already exists.`] : []) },
+  dump: { mod: "PM", label: "Dumps", fields: [{ k: "name", label: "Name", req: true }, { k: "kind", label: "Kind", type: "choice", req: true, opts: P.DUMP_KINDS, dflt: "dump" },
+    { k: "area_id", label: "Mining area", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => a.name.localeCompare(b.name), title: (r) => r.name, sub: (r) => [P.DUMP_KINDS.find((k) => k[0] === r.kind)?.[1], P.areaName(r.area_id)].filter(Boolean).join(" · ") },
+  truck_factor: { mod: "PM", label: "Truck factors", fields: [{ k: "truck_class", label: "Truck class", req: true, dflt: "Standard" },
+    { k: "source_kind", label: "Load source", type: "choice", req: true, opts: [["pit", "Pit"], ["mine_sy", "Mine stockyard"], ["port_sy", "Port stockyard"]], dflt: "pit" },
+    { k: "material", label: "Material", type: "choice", req: true, opts: [["ore", "Ore"], ["waste", "Waste"], ["topsoil", "Topsoil"]], dflt: "ore" },
+    { k: "wmt", label: "WMT per trip", type: "float", req: true },
+    { k: "remarks", label: "Remarks (MPE validates monthly)", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => `${a.truck_class}${a.source_kind}${a.material}`.localeCompare(`${b.truck_class}${b.source_kind}${b.material}`),
+    title: (r) => `${r.truck_class} · ${({ pit: "Pit", mine_sy: "Mine SY", port_sy: "Port SY" })[r.source_kind]} · ${r.material}`,
+    sub: (r) => (r.wmt != null ? `${n2(r.wmt)} WMT per trip` : "") },
+  personnel: { dept: "SMD", label: "Personnel", fields: [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position", req: true },
     { k: "grp", label: "Group", type: "choice", req: true, opts: GROUPS, dflt: "stevedore" }, { k: "employer", label: "Employer / contractor" },
     { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.full_name.localeCompare(b.full_name), title: (p) => p.full_name,
     sub: (p) => `${p.position} · ${GROUPS.find((g) => g[0] === p.grp)?.[1] || p.grp}${p.employer ? " · " + p.employer : ""}` },
-  anchorage_point: { label: "Anchorage", fields: [{ k: "point_no", label: "Point no.", type: "int", req: true }, { k: "name", label: "Name" },
+  anchorage_point: { dept: "SMD", label: "Anchorage", fields: [{ k: "point_no", label: "Point no.", type: "int", req: true }, { k: "name", label: "Name" },
     { k: "lat_deg", label: "Latitude (decimal °N)", type: "float", req: true }, { k: "lon_deg", label: "Longitude (decimal °E)", type: "float", req: true },
     { k: "depth_m", label: "Depth (m)", type: "float" }, { k: "distance_nm", label: "Distance (nm)", type: "float" }, { k: "remarks", label: "Remarks", type: "textarea" },
     { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.point_no - b.point_no, title: (p) => M.pointLabel(p),
     sub: (p) => `${dm(p.lat_deg, "N")}  ${dm(p.lon_deg, "E")}${p.depth_m != null ? ` · ${p.depth_m} m` : ""}${p.distance_nm != null ? ` · ${p.distance_nm} nm` : ""}`,
     validate: (x, row) => (S.live("anchorage_point").some((o) => o.point_no === x.point_no && (!row || o.id !== row.id)) ? [`Point ${x.point_no} already exists.`] : []) },
-  craft: { label: "LCT / barges", fields: [{ k: "name", label: "Name", req: true }, { k: "craft_type", label: "Type", type: "choice", req: true, opts: CRAFT_TYPES, dflt: "lct" },
+  craft: { dept: "SMD", label: "LCT / barges", fields: [{ k: "name", label: "Name", req: true }, { k: "craft_type", label: "Type", type: "choice", req: true, opts: CRAFT_TYPES, dflt: "lct" },
     { k: "owner", label: "Owner / charterer" }, { k: "capacity_mt", label: "Capacity (MT)", type: "float" },
     { k: "idx_loading_h", label: "Index – loading (h)", type: "float" }, { k: "idx_travel_out_h", label: "Index – causeway → vessel (h)", type: "float" },
     { k: "idx_unloading_h", label: "Index – vessel unloading (h)", type: "float" }, { k: "idx_travel_back_h", label: "Index – vessel → causeway (h)", type: "float" },
@@ -337,15 +370,16 @@ const MASTER = {
     sort: (a, b) => a.name.localeCompare(b.name), title: (c) => c.name,
     sub: (c) => [c.contact_person, c.phone, c.rate_php_per_tl != null ? `PHP ${n2(c.rate_php_per_tl)} / TL` : null, c.contract_no ? `contract ${c.contract_no}` : null].filter(Boolean).join(" · "),
     validate: (x, row) => (S.live("contractor").some((o) => o.name.toLowerCase() === (x.name || "").toLowerCase() && (!row || o.id !== row.id)) ? [`${x.name} is already enrolled.`] : []) },
-  loading_point: { label: "Loading points", fields: [{ k: "name", label: "Name", req: true }, { k: "active", label: "Active", type: "bool", dflt: true }],
+  loading_point: { dept: "SMD", label: "Loading points", fields: [{ k: "name", label: "Name", req: true }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.name.localeCompare(b.name), title: (l) => l.name, sub: () => "" },
 };
 
 export function master(root, app) {
-  if (!master.tab) master.tab = "personnel";
-  const tabs = [...Object.entries(MASTER).map(([k, v]) => [k, v.label]), ["cats", "Categories"]];
+  const vis = Object.entries(MASTER).filter(([, v]) => M.canSee(v.mod || "MD") && (!v.dept || M.inDept(v.dept)));
+  if (!master.tab || (master.tab !== "cats" && !vis.some(([k]) => k === master.tab))) master.tab = vis.some(([k]) => k === "personnel") ? "personnel" : vis[0]?.[0] || "cats";
+  const tabs = [...vis.map(([k, v]) => [k, v.label]), ...(M.inDept("SMD") ? [["cats", "Categories"]] : [])];
   root.append(h("div", { class: "seg wrap", style: "margin:8px 0" }, tabs.map(([k, l]) => h("button", { class: master.tab === k ? "on" : "", onclick: () => { master.tab = k; app.refresh(); } }, l))));
-  const ed = M.canEdit("MD");
+  const ed = M.canEdit(MASTER[master.tab]?.mod || "MD");
   if (master.tab === "cats") {
     root.append(card(null, h("div", { class: "muted" }, "Laytime categories (spec v1.0). Count factors change per event by reviewers, per nomination for can test, and automatically for crane breakdown.")));
     root.append(h("div", { class: "list cols" }, M.categories().map((c) => h("div", { class: "item" },
@@ -368,7 +402,7 @@ export function master(root, app) {
 
 async function editMaster(app, table, row) {
   const spec = MASTER[table];
-  const ed = M.canEdit("MD") && (!row || M.canChange(row));
+  const ed = M.canEdit(spec.mod || "MD") && (!row || M.canChange(row));
   const res = await formSheet(row ? spec.title(row) : `New – ${spec.label}`, spec.fields, row || {}, {
     readOnly: !ed, extra: ed && row ? [{ label: "Delete", kind: "danger", value: "del" }] : [],
     validate: spec.validate ? (x) => spec.validate(x, row) : null,

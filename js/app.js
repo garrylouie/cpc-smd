@@ -5,23 +5,28 @@ import * as V from "./views.js";
 import * as V2 from "./views2.js";
 import * as V3 from "./views3.js";
 import * as A from "./alerts.js";
+import * as MV from "./mpdviews.js";
 import * as Sync from "./sync.js";
 import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser, forgetOffline } from "./cloud.js";
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.4.1";
+const VERSION = "2.6.0";
+V.SUMMARY_CARDS.MPD = MV.summaryCard;
 const ROUTES = {
-  summary: ["Dashboard summary", V.summary], alerts: ["Alerts", V3.alertsView], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
+  summary: ["Dashboard summary", V.summary], alerts: ["Alerts", V3.alertsView],
+  mpd: ["MPD Dashboard", MV.mpdHome], lineup: ["Shift line-up & log", MV.lineup], tickets: ["Trip tickets", MV.tickets],
+  stockyard: ["Stockyard", MV.stockyard], production: ["Production & shift lock", MV.production], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
   issues: ["Sync issues", V.issues], noms: ["Nominations", V2.noms], survey: ["Draft survey", V2.survey],
   reports: ["Reports", V2.reports], master: ["Master data", V2.master], users: ["Users & roles", V2.users], audit: ["Audit trail", V2.audit],
 };
-const ICONS = { alerts: "M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0", dept: "M4 18a8 8 0 1 1 16 0M12 18l4-5M4 18h16", summary: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+const ICONS = { tickets: "M4 7h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM10 7v12", lineup: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  stockyard: "M2 19l6-9 4 5 3-3 7 7zM2 19h20", production: "M4 20V10M10 20V4M16 20v-8M22 20H2", alerts: "M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0", dept: "M4 18a8 8 0 1 1 16 0M12 18l4-5M4 18h16", summary: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
   lct: "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5", shift: "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6",
   survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
   approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
-const LABEL = { sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
+const LABEL = { tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
 const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: ["LCT / barge trips (M3)", "Trip tickets and cycle times"],
   shift: ["Shift attendance & turnover (M9/M10)", "Per shift"], survey: ["Draft survey / daily update (M2)", "Daily reports and laytime update"],
   noms: ["Nominations (M0)", "Vessels, ETA, cargo and commercial terms"] };
@@ -32,12 +37,13 @@ const routeTitle = (r) => ROUTES[r]?.[0] || (isWide() ? `${S.get("department", r
 const routeView = (r) => ROUTES[r]?.[1] || ((root, a) => V.deptHome(root, a, r.slice(2)));
 /** which department a screen belongs to (sidebar opens that department) */
 const SMD_ROUTES = ["home", "noms", "sof", "survey", "lct", "anchorage", "shift", "reports"];
-const deptOfRoute = (r) => (SMD_ROUTES.includes(r) ? "SMD" : DEPT_ROUTE.test(r) ? r.slice(2) : null);
+const MPD_ROUTES = ["mpd", "lineup", "tickets", "stockyard", "production"];
+const deptOfRoute = (r) => (SMD_ROUTES.includes(r) ? "SMD" : MPD_ROUTES.includes(r) ? "MPD" : DEPT_ROUTE.test(r) ? r.slice(2) : null);
 /** first screen: the summary for people in several departments, else their department's dashboard */
 function homeRoute() {
   const ds = V.myDepts();
   if (ds.length !== 1) return "summary";
-  return ds[0].code === "SMD" ? "home" : `d_${ds[0].code}`;
+  return V.deptRoute(ds[0].code);
 }
 /** phone bottom bar follows the department in use:
  *  [Summary] · department home · its most-used screens for this person · More  (at most 5 buttons) */
@@ -56,6 +62,12 @@ function navRoutes() {
     for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
     cand.push("reports");
     out.push("home", ...cand.slice(0, multi ? 2 : 3));
+  } else if (navDept === "MPD") {
+    const mods = [["tickets", ["P2"]], ["lineup", ["P1"]], ["stockyard", ["P3"]], ["production", ["P4"]]];
+    const cand = [];
+    for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
+    for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
+    out.push("mpd", ...cand.slice(0, multi ? 2 : 3));
   } else if (navDept) {
     out.push(`d_${navDept}`, "alerts");
     if (M.isApprover()) out.push("approvals");
@@ -267,6 +279,8 @@ const DEPT_TABS = {
     ["survey", "Draft survey / daily update", "M2", M.canSee("M2")], ["lct", "LCT / barge trips", "M3", M.canSee("M3")],
     ["anchorage", "Anchorage & shifting", "M8", M.canSee("M8")], ["shift", "Attendance & turnover", "M9", M.canSee("M9") || M.canSee("M10")],
     ["reports", "Reports (PDF / Excel)", "", true]],
+  MPD: () => [["mpd", "Dashboard", "", true], ["lineup", "Shift line-up & log", "P1", M.canSee("P1")], ["tickets", "Trip tickets", "P2", M.canSee("P2")],
+    ["stockyard", "Stockyard & reclaim", "P3", M.canSee("P3")], ["production", "Production & shift lock", "P4", M.canSee("P4")]],
 };
 const deptTabs = (code) => (DEPT_TABS[code] ? DEPT_TABS[code]() : [[`d_${code}`, "Dashboard", "", true]]).filter((t) => t[3]);
 const ADMIN = () => [["approvals", "Approvals", "", true], ["master", "Master data", "", true], ["users", "Users & roles", "", M.canManage() || M.isApprover()],
@@ -368,9 +382,9 @@ function svgIcon(d) {
 }
 function nav() {
   return h("nav", { class: "nav", id: "nav" }, navRoutes().map((r) => {
-    const label = r === "summary" ? "Summary" : r === "home" ? "SMD" : r === "more" ? "More" : r === "alerts" ? "Alerts"
+    const label = r === "summary" ? "Summary" : r === "home" ? "SMD" : r === "mpd" ? "MPD" : r === "more" ? "More" : r === "alerts" ? "Alerts"
       : DEPT_ROUTE.test(r) ? r.slice(2) : LABEL[r];
-    return h("button", { "data-r": r, onclick: () => app.go(r) }, h("span", { class: "pill" }, svgIcon(ICONS[DEPT_ROUTE.test(r) ? "dept" : r] || ICONS.home),
+    return h("button", { "data-r": r, onclick: () => app.go(r) }, h("span", { class: "pill" }, svgIcon(ICONS[DEPT_ROUTE.test(r) || r === "mpd" ? "dept" : r] || ICONS.home),
       r === "alerts" ? h("span", { class: "nbadge", hidden: true }) : null), h("span", { class: "nl" }, label));
   }));
 }
@@ -387,7 +401,7 @@ async function paintTop(state) {
   top.innerHTML = "";
   top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
     h("div", { class: "tt" }, h("h1", {}, routeTitle(app.route)), h("div", { class: "sub" }, app.nom() && SMD_ROUTES.includes(app.route) ? M.nomLabel(app.nom())
-      : DEPT_ROUTE.test(app.route) ? (S.get("department", app.route.slice(2))?.name || "") : "CPC Dinagat Operations")),
+      : DEPT_ROUTE.test(app.route) ? (S.get("department", app.route.slice(2))?.name || "") : MPD_ROUTES.includes(app.route) ? "Mine Production" : "CPC Dinagat Operations")),
     h("button", { class: `bell ${alertCount ? "has" : ""} ${alertCrit ? "crit" : ""}`.trim(), title: "Alerts", "aria-label": `Alerts: ${alertCount}`,
       onclick: () => app.go("alerts") }, svgIcon("M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0"),
       alertCount ? h("span", { class: "n" }, alertCount > 99 ? "99+" : String(alertCount)) : null),
@@ -426,8 +440,8 @@ async function render() {
     }
     if (navRoutes().join() !== navKey) { navKey = navRoutes().join(); document.getElementById("nav").replaceWith(nav()); }   // role changed
     const inNav = navRoutes();
-    const inMore = !inNav.includes(app.route) && !SMD_ROUTES.includes(app.route) && !DEPT_ROUTE.test(app.route) && !["summary", "alerts"].includes(app.route);
-    const owner = inNav.includes(app.route) ? app.route : SMD_ROUTES.includes(app.route) ? "home" : inMore ? "more" : null;
+    const inMore = !inNav.includes(app.route) && !SMD_ROUTES.includes(app.route) && !MPD_ROUTES.includes(app.route) && !DEPT_ROUTE.test(app.route) && !["summary", "alerts"].includes(app.route);
+    const owner = inNav.includes(app.route) ? app.route : SMD_ROUTES.includes(app.route) ? "home" : MPD_ROUTES.includes(app.route) ? "mpd" : inMore ? "more" : null;
     for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.r === owner);
     try {
       const list = A.alerts();

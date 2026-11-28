@@ -34,10 +34,10 @@ const txt = (x) => (typeof x === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.
 const cats = () => Object.fromEntries(S.all("activity_category").map((c) => [c.code, c.name]));
 const vname = (n) => M.vesselOf(n)?.name || "";
 const stem = (n, what) => `${n.shipment_no}_${vname(n).replace(/ /g, "_").replace(/\//g, "-")}_${what}`;
-const KV = (t, rows, fmt = {}, bold = []) => ({ kv: true, title: t, rows, fmt, bold });
-const Col = (t, w = 12, f = "text", a = "") => ({ t, w, f, a });
-const Table = (t, cols, rows, total = null, note = null) => ({ table: true, title: t, cols, rows, total, note });
-const Sig = (caption, name, position) => ({ caption, name, position });
+export const KV = (t, rows, fmt = {}, bold = []) => ({ kv: true, title: t, rows, fmt, bold });
+export const Col = (t, w = 12, f = "text", a = "") => ({ t, w, f, a });
+export const Table = (t, cols, rows, total = null, note = null) => ({ table: true, title: t, cols, rows, total, note });
+export const Sig = (caption, name, position) => ({ caption, name, position });
 
 export function signatories() {
   const users = S.all("app_user").filter((u) => u.active);

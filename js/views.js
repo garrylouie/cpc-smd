@@ -20,6 +20,10 @@ const nowBtn = (inp) => h("button", { class: "btn small now", type: "button", on
 const dtInput = (v) => h("input", { type: "datetime-local", value: toInput(v || Date.now()) });
 
 // ================================================================ HOME (M7)
+/** the screen that opens a department; departments not yet live open a placeholder dashboard */
+export const deptRoute = (code) => ({ SMD: "home", MPD: "mpd" })[code] || `d_${code}`;
+/** YTD cards on the Dashboard summary, registered by each live department's screens */
+export const SUMMARY_CARDS = {};
 /** departments this person works in (TO CPC-DIN-ORM-001 order) */
 export function myDepts() {
   const all = S.all("department").filter((d) => d.active !== false).sort((a, b) => a.sort_order - b.sort_order);
@@ -93,7 +97,8 @@ export function summary(root, app) {
   if (M.canManage() && navigator.onLine && M.ctx.cloud) storageCard(root);
   const later = [];
   for (const d of myDepts()) {
-    const go = () => app.go(d.code === "SMD" ? "home" : `d_${d.code}`);
+    const go = () => app.go(deptRoute(d.code));
+    if (SUMMARY_CARDS[d.code]) { root.append(SUMMARY_CARDS[d.code](y, app)); continue; }
     if (d.code !== "SMD") { later.push(d); continue; }
     {
       const k = smdYtd(y);
@@ -115,7 +120,7 @@ export function summary(root, app) {
   }
   if (later.length) {
     const c = card("Other departments", h("div", { class: "muted" }, "Not live yet – each joins this summary when its dashboard is rolled out (TO CPC-DIN-ORM-001 order)."),
-      h("div", { class: "chips" }, later.map((d) => h("button", { title: d.name, onclick: () => app.go(`d_${d.code}`) }, `${d.code} · ${d.name}`))));
+      h("div", { class: "chips" }, later.map((d) => h("button", { title: d.name, onclick: () => app.go(deptRoute(d.code)) }, `${d.code} · ${d.name}`))));
     c.classList.add("span-all");
     root.append(c);
   }
@@ -739,7 +744,7 @@ export async function more(root, app) {
   const ds = myDepts();
   if (ds.length > 1) items.push(item("Dashboard summary", "Year to date, all your departments", () => app.go("summary")));
   for (const d of ds) items.push(item(`${d.code} – ${d.name}`, d.code === "SMD" ? "Department dashboard and screens" : "Department dashboard",
-    () => app.go(d.code === "SMD" ? "home" : `d_${d.code}`)));
+    () => app.go(deptRoute(d.code))));
   if (M.canSee("M8")) items.push(item("Anchorage & shifting (M8)", "Arrival and shifting between anchorage points", () => app.go("anchorage")));
   for (const [r, t, sub] of app.extraNav()) items.push(item(t, sub, () => app.go(r)));
   items.push(item("Reports (PDF / Excel)", "Laytime, draft survey, despatch, LCT, shifts, vessel", () => app.go("reports")));

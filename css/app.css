@@ -330,3 +330,16 @@ table.access td { padding: 4px 4px; border-bottom: 1px solid var(--track); } tab
 @media (min-width: 1024px) { .sidenav button.crit .code { color: var(--bad); } }
 #picker select.season { flex: 0 0 auto; width: auto; min-width: 8.5em; }
 :root.light .nav button { color: #5b6b8c; } :root.light .nav button.on { color: #12306b; } :root.light .nav button.on .pill { background: rgba(46,127,224,.16); }
+/* v2.5: Mine Production */
+.shiftbar { align-items: center; gap: 8px; margin: 4px 0 6px; flex-wrap: wrap; } .shiftbar input, .shiftbar select { width: auto; flex: 0 0 auto; }
+.rowsed { margin: 4px 0 10px; } .re-head { display: flex; gap: 6px; font-size: 11.5px; color: var(--muted); padding: 0 2px 4px; padding-right: 44px; }
+.re-row { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; } .re-row input, .re-row select { min-width: 0; padding: 8px 8px; min-height: 38px; font-size: 13.5px; }
+.re-row .btn { flex: 0 0 auto; }
+@media (max-width: 700px) { .re-head { display: none; } .re-row { flex-wrap: wrap; padding: 8px; border: 1px solid var(--card-b); border-radius: 10px; }
+  .re-row > * { flex: 1 1 45% !important; } }
+details > summary.fl { cursor: pointer; margin: 10px 0 6px; } 
+.btn.big { width: 100%; min-height: 56px; font-size: 17px; margin: 6px 0 12px; }
+.chip.good { color: var(--good); }
+.shiftbar .btn { flex: 0 0 auto; width: auto; }
+table.cyc th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px; border-bottom: 1px solid var(--card-b); }
+table.cyc td:nth-child(n+2), table.cyc th:nth-child(n+2) { text-align: right; white-space: nowrap; }

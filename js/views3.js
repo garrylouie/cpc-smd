@@ -11,6 +11,7 @@ const ICON = { crit: "●", warn: "▲", info: "○" };
 
 /** open the screen and field an alert points to */
 export async function openTarget(app, t) {
+  if (t.kind === "route") return app.go(t.route);
   const nom = S.get("nomination", t.nomId);
   if (!nom) return toast("That shipment is no longer on this device", "bad");
   if (app.nomId !== nom.id) app.pick(nom.id);
