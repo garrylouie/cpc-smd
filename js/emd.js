@@ -15,6 +15,7 @@ export const STATE_LABEL = Object.fromEntries(STATES);
 export const DOWN = ["breakdown", "pm"];
 /** standby codes are MPD's (ORM-002: no operator, weather, waiting on face, meal break, shift change); "released" is EMD's */
 export const STANDBY_CODES = [["released", "Released by EMD, awaiting assignment"], ["no_operator", "No operator"], ["weather", "Weather / rain"],
+  ["slope", "Slope instability / geotech stop"], ["road", "Road maintenance"], ["fueling", "Fueling"], ["wait_equip", "Waiting for equipment (loader / truck)"], ["dispatch", "Dispatch delay"],
   ["waiting_face", "Waiting on face"], ["meal", "Meal break"], ["shift_change", "Shift change"], ["no_work", "No assignment"], ["other", "Other"]];
 export const PRIORITIES = [["P1", "P1 – Critical: unit down / unsafe"], ["P2", "P2 – Urgent: repair within 72 h"], ["P3", "P3 – Planned: next PM / planned stop"]];
 export const WO_KINDS = [["breakdown", "Breakdown"], ["defect", "Defect (job request)"], ["pm", "Preventive maintenance"]];
@@ -88,6 +89,19 @@ export function hours(unitId, t0, t1) {
   }
   add(cur?.state, t, Math.max(t, Math.min(t1, Date.now())));
   out.ct = out.mt + out.st + out.ot;
+  return out;
+}
+/** standby hours (unit-hours) between t0 and t1 by delay code: the operational-delay KPIs of the MPE dashboard */
+export function standbyByCode(t0, t1) {
+  const out = {};
+  for (const u of units()) {
+    const ev = statusLog(u.id);
+    let cur = null, t = t0;
+    for (const e of ev) if (ms(e.at) <= t0) cur = e;
+    const add = (s, a, b) => { if (s?.state === "standby") { const c = s.code || "other"; out[c] = (out[c] || 0) + Math.max(0, b - a) / H; } };
+    for (const e of ev) { const at = ms(e.at); if (at <= t0) continue; if (at >= t1) break; add(cur, t, at); cur = e; t = at; }
+    add(cur, t, Math.max(t, Math.min(t1, Date.now())));
+  }
   return out;
 }
 export const breakdownsIn = (unitId, t0, t1) => workOrders().filter((w) => w.unit_id === unitId && w.kind === "breakdown" && w.wo_state !== "cancelled"
