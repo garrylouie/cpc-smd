@@ -1,7 +1,8 @@
 // Offline store: every table lives in IndexedDB and in memory (a season is a few thousand rows).
 // Same tables and columns as the desktop app and the server.
 const DB_NAME = "cpc_smd";
-const DB_VERSION = 5;                        // v3: Mine Production (MPTS in CPC-DIN)
+const DB_VERSION = 6;                        // 5: Mine Production (MPTS) · 6: HRA, ENV rainfall, MPE plan
+// Bump DB_VERSION whenever a table is added to SYNCED: without it an existing database keeps the old stores and the new table is missing.
 
 export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user", "department"];
 export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel", "vessel", "work_shift", "nomination",
@@ -39,10 +40,14 @@ export async function open(name = DB_NAME) {
     r.onerror = () => no(r.error);
   });
   for (const t of [...REFERENCE, ...SYNCED]) {
-    const rows = await req(idb.transaction(t).objectStore(t).getAll());
+    // a store can be missing if a release added the table without bumping DB_VERSION: carry on empty rather than failing to start
+    const rows = idb.objectStoreNames.contains(t) ? await req(idb.transaction(t).objectStore(t).getAll()) : [];
     mem[t] = new Map(rows.map((r) => [r[KEY[t] || "id"], r])); bump(t);
   }
 }
+
+/** close the database connection (an upgrade in another tab, or a test rebuilding the database) */
+export function close() { idb?.close(); idb = null; }
 
 export const keyOf = (t) => KEY[t] || "id";
 export const all = (t) => [...(mem[t]?.values() || [])];

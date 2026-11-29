@@ -15,7 +15,7 @@ import { fmt } from "./util.js";
 import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
 
-const VERSION = "3.1.0";
+const VERSION = "3.1.1";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
@@ -513,4 +513,18 @@ async function render() {
 }
 
 window.cpcApp = app;           // for tests
-boot();
+boot().catch((e) => {                 // the app could not start: say so and offer the repair, instead of sitting on "Loading…"
+  console.error(e);
+  const m = document.querySelector(".login .muted");
+  if (!m) return;
+  m.textContent = `The app could not start on this device: ${e?.message || e}`;
+  const b = document.createElement("button");
+  b.textContent = "Repair and reload";
+  b.style.cssText = "margin-top:14px;padding:10px 18px;font-size:16px;border-radius:8px;border:0;background:#2d6cdf;color:#fff";
+  b.onclick = async () => {
+    try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch { /* ignore */ }
+    try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* ignore */ }
+    location.reload();
+  };
+  m.parentNode.appendChild(b);
+});
