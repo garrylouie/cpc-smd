@@ -356,3 +356,29 @@ table.roster td.cO { background: color-mix(in srgb, #10b981 22%, transparent); }
 table.roster td.cR { color: var(--muted, #94a3b8); }
 table.roster td.cL { background: color-mix(in srgb, #f59e0b 25%, transparent); }
 .item.att-row .inrow input, .item.att-row .inrow select { min-height: 36px; }
+
+/* v3.2: master data as an editable table — details in columns, each cell saved on its own */
+.listbar { align-items: center; } .listbar .seg { flex: 0 0 auto; } .listbar input[type=search] { flex: 0 1 260px; }
+.grid-wrap { overflow: auto; max-height: 72vh; border: 1px solid var(--card-b); border-radius: 12px; background: var(--card); -webkit-overflow-scrolling: touch; }
+table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; width: max-content; min-width: 100%; }
+table.grid th { position: sticky; top: 0; z-index: 2; background: var(--sheet); text-align: left; font-weight: 600; color: var(--muted);
+  padding: 8px 8px; border-bottom: 1px solid var(--card-b); white-space: nowrap; }
+table.grid td { padding: 3px 6px; border-bottom: 1px solid var(--track); vertical-align: middle; }
+table.grid tr:last-child td { border-bottom: 0; }
+table.grid th.rowhead, table.grid td.rowhead { position: sticky; left: 0; z-index: 1; background: var(--sheet); border-right: 1px solid var(--card-b);
+  min-width: 170px; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+table.grid th.rowhead { z-index: 3; }
+table.grid td.rowhead .chip { margin-left: 6px; }
+table.grid input, table.grid select, table.grid textarea { min-height: 32px; padding: 5px 8px; border-radius: 7px; font-size: 13px; background: transparent; border-color: transparent; }
+table.grid input:hover, table.grid select:hover { border-color: var(--card-b); }
+table.grid input:focus, table.grid select:focus { background: var(--input); border-color: var(--accent); }
+table.grid select { background-position: right 6px center; padding-right: 24px; }
+table.grid input[type=checkbox] { min-height: 0; }
+table.grid td .ro { color: var(--muted); padding: 0 6px; }
+table.grid th.act, table.grid td.act { position: sticky; right: 0; background: var(--sheet); border-left: 1px solid var(--card-b); text-align: center; }
+table.grid th.act { z-index: 3; }
+table.grid td.saved { animation: cellsaved .9s ease-out; }
+@keyframes cellsaved { from { background: rgba(52, 211, 153, .35); } to { background: transparent; } }
+table.grid td.bad input, table.grid td.bad select { border-color: var(--bad); background: rgba(248, 113, 113, .12); }
+table.grid tr:hover td:not(.rowhead):not(.act) { background: rgba(255, 255, 255, .03); }
+:root.light table.grid tr:hover td:not(.rowhead):not(.act) { background: rgba(15, 37, 97, .035); }

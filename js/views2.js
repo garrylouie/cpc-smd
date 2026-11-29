@@ -8,6 +8,7 @@ import * as P from "./mpd.js";
 import * as HR from "./hra.js";
 import { toHtml, toPdf, toXlsx, deliver } from "./rwriter.js";
 import { importBar } from "./imports.js";
+import { editGrid, listBar, filterRows } from "./grid.js";
 import { formSheet } from "./forms.js";
 import { Offline } from "./cloud.js";
 import { h, sheet, toast, confirm, ask, field, select, card, chip, statusChip } from "./ui.js";
@@ -462,7 +463,7 @@ export function master(root, app) {
   const vis = Object.entries(MASTER).filter(([, v]) => (modsOf(v).some((m) => M.canSee(m)) || M.canManage()) && (!v.dept || M.inDept(v.dept)));
   if (!master.tab || (master.tab !== "cats" && !vis.some(([k]) => k === master.tab))) master.tab = vis.some(([k]) => k === "hr_person") ? "hr_person" : vis.some(([k]) => k === "vessel") ? "vessel" : vis[0]?.[0] || "cats";
   const tabs = [...vis.map(([k, v]) => [k, v.label]), ...(M.inDept("SMD") ? [["cats", "Categories"]] : [])];
-  root.append(h("div", { class: "seg wrap", style: "margin:8px 0" }, tabs.map(([k, l]) => h("button", { class: master.tab === k ? "on" : "", onclick: () => { master.tab = k; app.refresh(); } }, l))));
+  root.append(h("div", { class: "seg wrap", style: "margin:8px 0" }, tabs.map(([k, l]) => h("button", { class: master.tab === k ? "on" : "", onclick: () => { master.tab = k; master.q = ""; app.refresh(); } }, l))));
   const ed = (MASTER[master.tab]?.mods || [MASTER[master.tab]?.mod || "MD"]).some((m) => M.canEdit(m));
   if (master.tab === "cats") {
     root.append(card(null, h("div", { class: "muted" }, "Laytime categories (spec v1.0). Count factors change per event by reviewers, per nomination for can test, and automatically for crane breakdown.")));
@@ -479,10 +480,14 @@ export function master(root, app) {
     vessel: "Vessels that may be nominated. Particulars that belong to a voyage (ETA, cargo, draft survey) are entered on the nomination.",
   };
   if (BARS[master.tab] && ed) root.append(card(null, ...importBar(app, master.tab, BARS[master.tab])));
-  const rows = S.live(master.tab).sort(spec.sort);
-  root.append(h("div", { class: "list cols" }, rows.length ? rows.map((r) => h("div", { class: "item tap", onclick: () => editMaster(app, master.tab, r) },
+  const all = S.live(master.tab).sort(spec.sort);
+  const rows = filterRows(spec, all, master.q);
+  if (master.view === undefined) { try { master.view = localStorage.getItem("cpc_smd_master_view") || "cards"; } catch { master.view = "cards"; } }
+  root.append(listBar(master, app, { count: all.length, shown: rows.length }));
+  if (master.view === "table") root.append(editGrid(app, master.tab, spec, rows, ed, (r) => editMaster(app, master.tab, r)));
+  else root.append(h("div", { class: "list cols" }, rows.length ? rows.map((r) => h("div", { class: "item tap", onclick: () => editMaster(app, master.tab, r) },
     h("div", { class: "row1" }, h("span", { class: "t" }, spec.title(r)), r.active === false ? chip("inactive", "f0") : null),
-    spec.sub(r) ? h("div", { class: "muted" }, spec.sub(r)) : null)) : h("div", { class: "empty" }, "None yet.")));
+    spec.sub(r) ? h("div", { class: "muted" }, spec.sub(r)) : null)) : h("div", { class: "empty" }, all.length ? "Nothing matches the filter." : "None yet.")));
   if (ed) root.append(h("button", { class: "fab", "aria-label": "Add", onclick: () => editMaster(app, master.tab, null) }, "+"));
 }
 
