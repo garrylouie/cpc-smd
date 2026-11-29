@@ -7,33 +7,38 @@ import * as V3 from "./views3.js";
 import * as A from "./alerts.js";
 import * as MV from "./mpdviews.js";
 import * as EV from "./emdviews.js";
+import * as HV from "./hraviews.js";
 import * as Sync from "./sync.js";
 import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser, forgetOffline } from "./cloud.js";
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.8.0";
+const VERSION = "2.9.0";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
+V.SUMMARY_CARDS.HRA = HV.hraSummaryCard;
 const ROUTES = {
   summary: ["Dashboard summary", V.summary], alerts: ["Alerts", V3.alertsView],
   mpd: ["MPD Dashboard", MV.mpdHome], lineup: ["Shift line-up & log", MV.lineup], tickets: ["Trip tickets", MV.tickets],
   stockyard: ["Stockyard", MV.stockyard], production: ["Production & shift lock", MV.production],
   emd: ["EMD Dashboard", EV.emdHome], fleet: ["Fleet status & SMR", EV.fleet], workorders: ["Work orders", EV.workorders], pm: ["Preventive maintenance", EV.pm],
-  kpi: ["Equipment KPIs & reports", EV.kpi], efuel: ["Fuel (EMD)", EV.efuel], scm: ["SCM Dashboard", EV.scmHome], fuel: ["Fuel depot & dispensing", EV.fuel], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
+  kpi: ["Equipment KPIs & reports", EV.kpi], efuel: ["Fuel (EMD)", EV.efuel], scm: ["SCM Dashboard", EV.scmHome], fuel: ["Fuel depot & dispensing", EV.fuel],
+  hra: ["HRA Dashboard", HV.hraHome], timekeeping: ["Timekeeping", HV.timekeeping], rosters: ["Rosters", HV.rosters], otleave: ["OT & leave", HV.otleave],
+  cutoff: ["Cut-off & payroll summary", HV.cutoff], agencies: ["Agencies & guards", HV.agencies], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
   issues: ["Sync issues", V.issues], noms: ["Nominations", V2.noms], survey: ["Draft survey", V2.survey],
   reports: ["Reports", V2.reports], master: ["Master data", V2.master], users: ["Users & roles", V2.users], audit: ["Audit trail", V2.audit],
 };
-const ICONS = { fleet: "M3 17h2l2-5h8l2 5h2M7 17a2 2 0 1 0 0 .1M17 17a2 2 0 1 0 0 .1M9 12V8h6v4", workorders: "M14 6l4 4-8 8H6v-4zM12 8l4 4",
+const ICONS = { timekeeping: "M12 8v4l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", rosters: "M4 5h16v15H4zM4 9h16M9 5v15M8 3v4M16 3v4",
+  otleave: "M4 12h4l2-6 4 12 2-6h4", cutoff: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6", agencies: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", fleet: "M3 17h2l2-5h8l2 5h2M7 17a2 2 0 1 0 0 .1M17 17a2 2 0 1 0 0 .1M9 12V8h6v4", workorders: "M14 6l4 4-8 8H6v-4zM12 8l4 4",
   pm: "M12 8v4l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", kpi: "M4 20V10M10 20V4M16 20v-8M22 20H2", fuel: "M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M4 21h12M15 8h2l2 2v8a1.5 1.5 0 0 1-3 0v-4h-1M8 7h4",
   efuel: "M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M4 21h12M15 8h2l2 2v8a1.5 1.5 0 0 1-3 0v-4h-1M8 7h4", tickets: "M4 7h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM10 7v12", lineup: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
   stockyard: "M2 19l6-9 4 5 3-3 7 7zM2 19h20", production: "M4 20V10M10 20V4M16 20v-8M22 20H2", alerts: "M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0", dept: "M4 18a8 8 0 1 1 16 0M12 18l4-5M4 18h16", summary: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", home: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10", sof: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
   lct: "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5", shift: "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6",
   survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
   approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
-const LABEL = { fleet: "Fleet", workorders: "WOs", pm: "PM", kpi: "KPIs", efuel: "Fuel", fuel: "Fuel", tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
+const LABEL = { timekeeping: "Time", rosters: "Roster", otleave: "OT/Leave", cutoff: "Cut-off", agencies: "Agencies", fleet: "Fleet", workorders: "WOs", pm: "PM", kpi: "KPIs", efuel: "Fuel", fuel: "Fuel", tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
 const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: ["LCT / barge trips (M3)", "Trip tickets and cycle times"],
   shift: ["Shift attendance & turnover (M9/M10)", "Per shift"], survey: ["Draft survey / daily update (M2)", "Daily reports and laytime update"],
   noms: ["Nominations (M0)", "Vessels, ETA, cargo and commercial terms"] };
@@ -47,9 +52,10 @@ const SMD_ROUTES = ["home", "noms", "sof", "survey", "lct", "anchorage", "shift"
 const MPD_ROUTES = ["mpd", "lineup", "tickets", "stockyard", "production"];
 const EMD_ROUTES = ["emd", "fleet", "workorders", "pm", "kpi", "efuel"];
 const SCM_ROUTES = ["scm", "fuel"];
-const DEPT_HOME = { SMD: "home", MPD: "mpd", EMD: "emd", SCM: "scm" };
-const DEPT_OF = Object.fromEntries([...SMD_ROUTES.map((r) => [r, "SMD"]), ...MPD_ROUTES.map((r) => [r, "MPD"]), ...EMD_ROUTES.map((r) => [r, "EMD"]), ...SCM_ROUTES.map((r) => [r, "SCM"])]);
-const LIVE_ROUTES = [...SMD_ROUTES, ...MPD_ROUTES, ...EMD_ROUTES, ...SCM_ROUTES];
+const HRA_ROUTES = ["hra", "timekeeping", "rosters", "otleave", "cutoff", "agencies"];
+const DEPT_HOME = { SMD: "home", MPD: "mpd", EMD: "emd", SCM: "scm", HRA: "hra" };
+const DEPT_OF = Object.fromEntries([...SMD_ROUTES.map((r) => [r, "SMD"]), ...MPD_ROUTES.map((r) => [r, "MPD"]), ...EMD_ROUTES.map((r) => [r, "EMD"]), ...SCM_ROUTES.map((r) => [r, "SCM"]), ...HRA_ROUTES.map((r) => [r, "HRA"])]);
+const LIVE_ROUTES = [...SMD_ROUTES, ...MPD_ROUTES, ...EMD_ROUTES, ...SCM_ROUTES, ...HRA_ROUTES];
 const deptOfRoute = (r) => DEPT_OF[r] || (DEPT_ROUTE.test(r) ? r.slice(2) : null);
 /** first screen: the summary for people in several departments, else their department's dashboard */
 function homeRoute() {
@@ -80,8 +86,9 @@ function navRoutes() {
     for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
     for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
     out.push("mpd", ...cand.slice(0, multi ? 2 : 3));
-  } else if (navDept === "EMD" || navDept === "SCM") {
-    const mods = navDept === "EMD" ? [["fleet", ["E1"]], ["workorders", ["E2"]], ["pm", ["E3"]], ["efuel", ["E4"]], ["kpi", ["E5"]]] : [["fuel", ["S1"]]];
+  } else if (["EMD", "SCM", "HRA"].includes(navDept)) {
+    const mods = { EMD: [["fleet", ["E1"]], ["workorders", ["E2"]], ["pm", ["E3"]], ["efuel", ["E4"]], ["kpi", ["E5"]]], SCM: [["fuel", ["S1"]]],
+      HRA: [["timekeeping", ["H2"]], ["rosters", ["H1"]], ["otleave", ["H3"]], ["cutoff", ["H4"]], ["agencies", ["H5"]]] }[navDept];
     const cand = [];
     for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
     for (const [r, ms_] of mods) if (!cand.includes(r) && ms_.some((m) => M.canSee(m))) cand.push(r);
@@ -303,6 +310,8 @@ const DEPT_TABS = {
   EMD: () => [["emd", "Dashboard", "", true], ["fleet", "Fleet status & SMR", "E1", M.canSee("E1")], ["workorders", "Work orders", "E2", M.canSee("E2")],
     ["pm", "Preventive maintenance", "E3", M.canSee("E3")], ["efuel", "Fuel accountability", "E4", M.canSee("E4")], ["kpi", "KPIs & reports", "E5", M.canSee("E5")]],
   SCM: () => [["scm", "Dashboard", "", true], ["fuel", "Fuel depot & dispensing", "S1", M.canSee("S1")]],
+  HRA: () => [["hra", "Dashboard", "", true], ["timekeeping", "Timekeeping", "H2", M.canSee("H2")], ["rosters", "Rosters", "H1", M.canSee("H1")],
+    ["otleave", "OT & leave", "H3", M.canSee("H3")], ["cutoff", "Cut-off & payroll summary", "H4", M.canSee("H4")], ["agencies", "Agencies & guards", "H5", M.canSee("H5")]],
 };
 const deptTabs = (code) => (DEPT_TABS[code] ? DEPT_TABS[code]() : [[`d_${code}`, "Dashboard", "", true]]).filter((t) => t[3]);
 const ADMIN = () => [["approvals", "Approvals", "", true], ["master", "Master data", "", true], ["users", "Users & roles", "", M.canManage() || M.isApprover()],
@@ -404,9 +413,9 @@ function svgIcon(d) {
 }
 function nav() {
   return h("nav", { class: "nav", id: "nav" }, navRoutes().map((r) => {
-    const label = r === "summary" ? "Summary" : r === "home" ? "SMD" : r === "mpd" ? "MPD" : r === "emd" ? "EMD" : r === "scm" ? "SCM" : r === "more" ? "More" : r === "alerts" ? "Alerts"
+    const label = r === "summary" ? "Summary" : r === "home" ? "SMD" : r === "mpd" ? "MPD" : r === "emd" ? "EMD" : r === "scm" ? "SCM" : r === "hra" ? "HRA" : r === "more" ? "More" : r === "alerts" ? "Alerts"
       : DEPT_ROUTE.test(r) ? r.slice(2) : LABEL[r];
-    return h("button", { "data-r": r, onclick: () => app.go(r) }, h("span", { class: "pill" }, svgIcon(ICONS[DEPT_ROUTE.test(r) || ["mpd", "emd", "scm"].includes(r) ? "dept" : r] || ICONS.home),
+    return h("button", { "data-r": r, onclick: () => app.go(r) }, h("span", { class: "pill" }, svgIcon(ICONS[DEPT_ROUTE.test(r) || ["mpd", "emd", "scm", "hra"].includes(r) ? "dept" : r] || ICONS.home),
       r === "alerts" ? h("span", { class: "nbadge", hidden: true }) : null), h("span", { class: "nl" }, label));
   }));
 }
@@ -423,7 +432,7 @@ async function paintTop(state) {
   top.innerHTML = "";
   top.append(h("img", { class: "emb", src: "icons/icon-192.png", alt: "" }),
     h("div", { class: "tt" }, h("h1", {}, routeTitle(app.route)), h("div", { class: "sub" }, app.nom() && SMD_ROUTES.includes(app.route) ? M.nomLabel(app.nom())
-      : DEPT_ROUTE.test(app.route) ? (S.get("department", app.route.slice(2))?.name || "") : MPD_ROUTES.includes(app.route) ? "Mine Production" : EMD_ROUTES.includes(app.route) ? "Equipment Maintenance" : SCM_ROUTES.includes(app.route) ? "Supply Chain" : "CPC Dinagat Operations")),
+      : DEPT_ROUTE.test(app.route) ? (S.get("department", app.route.slice(2))?.name || "") : MPD_ROUTES.includes(app.route) ? "Mine Production" : EMD_ROUTES.includes(app.route) ? "Equipment Maintenance" : SCM_ROUTES.includes(app.route) ? "Supply Chain" : HRA_ROUTES.includes(app.route) ? "HR and Admin" : "CPC Dinagat Operations")),
     h("button", { class: `bell ${alertCount ? "has" : ""} ${alertCrit ? "crit" : ""}`.trim(), title: "Alerts", "aria-label": `Alerts: ${alertCount}`,
       onclick: () => app.go("alerts") }, svgIcon("M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 21a1.9 1.9 0 0 0 3.4 0"),
       alertCount ? h("span", { class: "n" }, alertCount > 99 ? "99+" : String(alertCount)) : null),

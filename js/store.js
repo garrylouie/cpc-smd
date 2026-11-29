@@ -1,7 +1,7 @@
 // Offline store: every table lives in IndexedDB and in memory (a season is a few thousand rows).
 // Same tables and columns as the desktop app and the server.
 const DB_NAME = "cpc_smd";
-const DB_VERSION = 4;                        // v3: Mine Production (MPTS in CPC-DIN)
+const DB_VERSION = 5;                        // v3: Mine Production (MPTS in CPC-DIN)
 
 export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user", "department"];
 export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel", "vessel", "work_shift", "nomination",
@@ -9,12 +9,15 @@ export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel",
   "sof_event", "contractor", "lct_trip_load",
   "mine_area", "mine_block", "equipment_unit", "dump", "truck_factor", "stock_pile", "shift_lineup", "shift_log", "ticket_booklet",
   "trip_ticket", "shift_lock", "reclaim_instruction",
-  "unit_status", "smr_reading", "work_order", "pm_extension", "fuel_tank", "fuel_move", "fuel_dip"];
+  "unit_status", "smr_reading", "work_order", "pm_extension", "fuel_tank", "fuel_move", "fuel_dip",
+  "hr_person", "hr_holiday", "hr_leave_credit", "hr_roster", "hr_attendance", "hr_ot", "hr_leave", "hr_cutoff", "hr_headcount", "hr_compliance", "hr_incident"];
 const KEY = { app_role_def: "code", department: "code" };
 const EXTRA = ["outbox", "audit", "conflicts", "state"];
 
 let idb = null;
 export const mem = {};          // table -> Map(id -> row)
+export const rev = {};          // table -> change counter (for memoised indexes)
+const bump = (t) => { rev[t] = (rev[t] || 0) + 1; };
 
 function req(r) {
   return new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -36,7 +39,7 @@ export async function open(name = DB_NAME) {
   });
   for (const t of [...REFERENCE, ...SYNCED]) {
     const rows = await req(idb.transaction(t).objectStore(t).getAll());
-    mem[t] = new Map(rows.map((r) => [r[KEY[t] || "id"], r]));
+    mem[t] = new Map(rows.map((r) => [r[KEY[t] || "id"], r])); bump(t);
   }
 }
 
@@ -51,12 +54,14 @@ export async function put(t, rows) {
   const tx = idb.transaction(t, "readwrite");
   const st = tx.objectStore(t);
   for (const r of rows) { st.put(r); mem[t].set(r[keyOf(t)], r); }
+  bump(t);
   await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
 }
 
 export async function remove(t, ids) {
   const tx = idb.transaction(t, "readwrite");
   for (const id of ids) { tx.objectStore(t).delete(id); mem[t]?.delete(id); }
+  bump(t);
   await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
 }
 
@@ -68,6 +73,17 @@ export async function writeLocal(t, row, auditRow) {
   if (auditRow) tx.objectStore("audit").add(auditRow);
   await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = () => no(tx.error); });
   mem[t].set(row.id, row);
+  bump(t);
+}
+/** index of live rows by key(row), rebuilt only when the table changed */
+const idx = {};
+export function indexBy(t, name, key) {
+  const k = `${t}:${name}`, cur = idx[k];
+  if (cur && cur.rev === (rev[t] || 0) && cur.size === (mem[t]?.size || 0)) return cur.map;
+  const map = new Map();
+  for (const r of live(t)) { const kk = key(r); const a = map.get(kk); if (a) a.push(r); else map.set(kk, [r]); }
+  idx[k] = { rev: rev[t] || 0, size: mem[t]?.size || 0, map };
+  return map;
 }
 
 export async function list(store) {

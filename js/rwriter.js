@@ -6,7 +6,7 @@ import { local, esc } from "./util.js";
 export const COMPANY = "CENTURY PEAK CORPORATION";
 export const SITE_LINE = "Dinagat Operations · Shipping & Marine Department";
 /** header line names the department that issues the report (rep.dept, else from the report's file stem) */
-const DEPT_LINE = { MPD: "Mine Production Department", EMD: "Equipment Maintenance Department", SCM: "Supply Chain Department" };
+const DEPT_LINE = { MPD: "Mine Production Department", EMD: "Equipment Maintenance Department", SCM: "Supply Chain Department", HRA: "HR and Admin Department" };
 export const siteLine = (rep) => `Dinagat Operations · ${rep?.dept || DEPT_LINE[String(rep?.stem || "").split("_")[0]] || "Shipping & Marine Department"}`;
 const NAVY = "1F3A6E";
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

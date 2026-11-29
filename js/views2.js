@@ -5,6 +5,7 @@ import * as M from "./model.js";
 import * as R from "./reports.js";
 import * as A from "./alerts.js";
 import * as P from "./mpd.js";
+import * as HR from "./hra.js";
 import { toHtml, toPdf, toXlsx, deliver, loadExcelLib } from "./rwriter.js";
 import { formSheet } from "./forms.js";
 import { Offline } from "./cloud.js";
@@ -316,7 +317,7 @@ async function reportParams(app, kind, title) {
   if (kind === "turn" || kind === "att") {
     const ws = M.findShift(x.date, x.code);
     if (!ws) return toast("Nothing recorded for that shift", "bad");
-    if (kind === "att") rep = R.attendance(ws);
+    if (kind === "att") rep = HR.dailyReport(ws.shift_date, ws.shift, "SMD");
     else {
       const tr = S.live("turnover_report").find((t) => t.work_shift_id === ws.id && (t.nomination_id || null) === (x.area || null));
       if (!tr) return toast("No turnover report for that shift and area", "bad");
@@ -327,7 +328,6 @@ async function reportParams(app, kind, title) {
 }
 
 // ================================================================ master data
-const GROUPS = [["stevedore", "Stevedore"], ["smd_staff", "SMD staff"]];
 const CRAFT_TYPES = [["lct", "LCT"], ["barge", "Barge"], ["tug", "Tug"], ["tug_and_barge", "Tug & barge"]];
 const dm = (deg, pos) => { const h_ = deg >= 0 ? pos : { N: "S", E: "W" }[pos]; const d = Math.abs(deg); return `${Math.floor(d)}° ${((d - Math.floor(d)) * 60).toFixed(3).padStart(6, "0")}'${h_}`; };
 const MASTER = {
@@ -378,11 +378,22 @@ const MASTER = {
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => (a.name || "").localeCompare(b.name || "", undefined, { numeric: true }), title: (r) => r.name,
     sub: (r) => [({ depot_tank: "Depot tank", fuel_truck: "Fuel truck", pump: "Depot pump" })[r.kind], r.depot, r.capacity_l ? `${n0(r.capacity_l)} L` : null].filter(Boolean).join(" · ") },
-  personnel: { dept: "SMD", label: "Personnel", fields: [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position", req: true },
-    { k: "grp", label: "Group", type: "choice", req: true, opts: GROUPS, dflt: "stevedore" }, { k: "employer", label: "Employer / contractor" },
-    { k: "active", label: "Active", type: "bool", dflt: true }],
-    sort: (a, b) => a.full_name.localeCompare(b.full_name), title: (p) => p.full_name,
-    sub: (p) => `${p.position} · ${GROUPS.find((g) => g[0] === p.grp)?.[1] || p.grp}${p.employer ? " · " + p.employer : ""}` },
+  hr_person: { dept: "HRA", mod: "HM", label: "People (employees, agency workers, guards)", fields: [
+    { k: "full_name", label: "Full name", req: true }, { k: "emp_no", label: "Employee / ID no." }, { k: "position", label: "Position", req: true },
+    { k: "dept_code", label: "Department", type: "choice", req: true, opts: () => S.all("department").sort((a, b) => (a.sort_order ?? 99) - (b.sort_order ?? 99)).map((d) => [d.code, `${d.code} – ${d.name}`]) },
+    { k: "employer_id", label: "Employer (blank = CPC direct hire)", type: "choice", opts: () => HR.contractors(["security", "manpower", "other", "services"]).map((c) => [c.id, c.name]),
+      hint: "PGR workers: the manpower agency; guards: the security agency" },
+    { k: "location", label: "Work location", type: "choice", opts: HR.LOCATIONS }, { k: "biometric_id", label: "Biometric ID" },
+    { k: "roster_default", label: "Default roster", type: "choice", opts: HR.ROSTER_CODES.filter((c) => ["D", "N", "O"].includes(c[0])), hint: "Used when no monthly roster is set; Office rests on Sundays" },
+    { k: "date_hired", label: "Date hired / deployed", type: "date" }, { k: "separated_on", label: "Separated on", type: "date" },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.dept_code || "").localeCompare(b.dept_code || "") || a.full_name.localeCompare(b.full_name), title: (p) => p.full_name,
+    sub: (p) => [p.emp_no, `${p.dept_code} · ${p.position}`, HR.employerName(p), HR.LOCATIONS.find((l) => l[0] === p.location)?.[1]].filter(Boolean).join(" · "),
+    validate: (x, row) => (x.emp_no && S.live("hr_person").some((o) => o.emp_no === x.emp_no && (!row || o.id !== row.id)) ? [`ID no. ${x.emp_no} is already enrolled.`] : []) },
+  hr_holiday: { dept: "HRA", mod: "HM", label: "Holidays", fields: [{ k: "hol_date", label: "Date", type: "date", req: true }, { k: "name", label: "Holiday", req: true },
+    { k: "kind", label: "Kind", type: "choice", req: true, opts: [["regular", "Regular holiday"], ["special", "Special (non-working) day"]], dflt: "regular" }],
+    sort: (a, b) => b.hol_date.localeCompare(a.hol_date), title: (x) => `${x.hol_date} · ${x.name}`, sub: (x) => (x.kind === "special" ? "Special non-working day" : "Regular holiday"),
+    validate: (x, row) => (S.live("hr_holiday").some((o) => o.hol_date === x.hol_date && (!row || o.id !== row.id)) ? ["That date is already a holiday."] : []) },
   anchorage_point: { dept: "SMD", label: "Anchorage", fields: [{ k: "point_no", label: "Point no.", type: "int", req: true }, { k: "name", label: "Name" },
     { k: "lat_deg", label: "Latitude (decimal °N)", type: "float", req: true }, { k: "lon_deg", label: "Longitude (decimal °E)", type: "float", req: true },
     { k: "depth_m", label: "Depth (m)", type: "float" }, { k: "distance_nm", label: "Distance (nm)", type: "float" }, { k: "remarks", label: "Remarks", type: "textarea" },
@@ -425,11 +436,17 @@ const MASTER = {
       return e;
     },
     actions: [{ label: "Past performance", value: "assess", run: (row) => assessmentSheet(row) }] },
-  contractor: { label: "Contractors", fields: [{ k: "name", label: "Contractor name", req: true }, { k: "contact_person", label: "Contact person" },
-    { k: "phone", label: "Phone" }, { k: "rate_php_per_tl", label: "Rate per truckload (PHP)", type: "float" }, { k: "contract_no", label: "Contract no." },
-    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+  contractor: { mods: ["MD", "HM"], label: "Contractors & agencies", fields: [{ k: "name", label: "Contractor / agency name", req: true },
+    { k: "contractor_type", label: "Type", type: "choice", opts: HR.CONTRACTOR_TYPES, hint: "Security and manpower agencies are monitored by HRA; stevedoring and mining contractors by headcount" },
+    { k: "contact_person", label: "Contact person" }, { k: "phone", label: "Phone" }, { k: "rate_php_per_tl", label: "Rate per truckload (PHP)", type: "float" },
+    { k: "contract_no", label: "Contract no." }, { k: "contract_from", label: "Contract from", type: "date", section: "Licence, contract, accreditation" },
+    { k: "contract_until", label: "Contract until", type: "date" }, { k: "licence_no", label: "Licence no. (security: RA 11917)" }, { k: "licence_until", label: "Licence valid until", type: "date" },
+    { k: "accredited_until", label: "Accredited as contractor until (SHD-SOP-009)", type: "date" },
+    { k: "guards_per_shift", label: "Guards required per shift (security)", type: "int" }, { k: "posts", label: "Guard posts (security)", ph: "e.g. Marayag gate, RC Camp gate" },
+    { k: "remarks", label: "Remarks", type: "textarea", section: "Other" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.name.localeCompare(b.name), title: (c) => c.name,
-    sub: (c) => [c.contact_person, c.phone, c.rate_php_per_tl != null ? `PHP ${n2(c.rate_php_per_tl)} / TL` : null, c.contract_no ? `contract ${c.contract_no}` : null].filter(Boolean).join(" · "),
+    sub: (c) => [HR.CONTRACTOR_TYPES.find((t) => t[0] === c.contractor_type)?.[1], c.contact_person, c.phone, c.rate_php_per_tl != null ? `PHP ${n2(c.rate_php_per_tl)} / TL` : null,
+      c.contract_no ? `contract ${c.contract_no}` : null, ...HR.agencyFlags(c).map((f) => f.text)].filter(Boolean).join(" · "),
     validate: (x, row) => (S.live("contractor").some((o) => o.name.toLowerCase() === (x.name || "").toLowerCase() && (!row || o.id !== row.id)) ? [`${x.name} is already enrolled.`] : []) },
   loading_point: { dept: "SMD", label: "Loading points", fields: [{ k: "name", label: "Name", req: true }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.name.localeCompare(b.name), title: (l) => l.name, sub: () => "" },
@@ -438,7 +455,7 @@ const MASTER = {
 export function master(root, app) {
   const modsOf = (v) => v.mods || [v.mod || "MD"];
   const vis = Object.entries(MASTER).filter(([, v]) => modsOf(v).some((m) => M.canSee(m)) && (!v.dept || M.inDept(v.dept)));
-  if (!master.tab || (master.tab !== "cats" && !vis.some(([k]) => k === master.tab))) master.tab = vis.some(([k]) => k === "personnel") ? "personnel" : vis[0]?.[0] || "cats";
+  if (!master.tab || (master.tab !== "cats" && !vis.some(([k]) => k === master.tab))) master.tab = vis.some(([k]) => k === "hr_person") ? "hr_person" : vis.some(([k]) => k === "vessel") ? "vessel" : vis[0]?.[0] || "cats";
   const tabs = [...vis.map(([k, v]) => [k, v.label]), ...(M.inDept("SMD") ? [["cats", "Categories"]] : [])];
   root.append(h("div", { class: "seg wrap", style: "margin:8px 0" }, tabs.map(([k, l]) => h("button", { class: master.tab === k ? "on" : "", onclick: () => { master.tab = k; app.refresh(); } }, l))));
   const ed = (MASTER[master.tab]?.mods || [MASTER[master.tab]?.mod || "MD"]).some((m) => M.canEdit(m));
@@ -450,9 +467,9 @@ export function master(root, app) {
     return;
   }
   const spec = MASTER[master.tab];
-  if (master.tab === "personnel" && ed) {
+  if (master.tab === "hr_person" && ed) {
     const inp = h("input", { type: "file", accept: ".csv,.xlsx", style: "display:none", onchange: () => importPersonnel(app, inp.files[0]) });
-    root.append(card(null, h("div", { class: "muted" }, "Stevedores and SMD staff for shift attendance (no app sign-in). Import columns: Name, Position, Group (Stevedore / SMD staff), Employer."),
+    root.append(card(null, h("div", { class: "muted" }, "Everyone whose attendance HRA records: CPC employees, PGR / agency workers and security guards (no app sign-in needed). Stevedoring and mining contractors are counted by headcount, not listed. Import columns: Name, ID no., Position, Department (code), Employer, Location, Default roster (D / N / O)."),
       h("button", { class: "btn small", style: "margin-top:8px", onclick: () => inp.click() }, "Import from Excel / CSV"), inp));
   }
   const rows = S.live(master.tab).sort(spec.sort);
@@ -529,20 +546,29 @@ async function importPersonnel(app, file) {
     if (!rows.length) return toast("The file is empty", "bad");
     const head = rows[0].map((x) => String(x).trim().toLowerCase());
     const col = (...names) => { const i = head.findIndex((x) => names.includes(x)); return i < 0 ? null : i; };
-    const iname = col("name", "full name"), ipos = col("position"), igrp = col("group"), iemp = col("employer", "contractor");
-    if (iname == null || ipos == null) return toast("The first row must have 'Name' and 'Position' columns.", "bad");
-    const have = new Set(S.all("personnel").map((p) => `${p.full_name.toLowerCase()}|${p.position.toLowerCase()}`));
+    const iname = col("name", "full name"), ipos = col("position"), idept = col("department", "dept"), iemp = col("employer", "agency", "contractor"),
+      ino = col("id no.", "id no", "employee no.", "emp no", "id"), iloc = col("location"), iro = col("default roster", "roster");
+    if (iname == null || ipos == null || idept == null) return toast("The first row must have 'Name', 'Position' and 'Department' columns.", "bad");
+    const depts = S.all("department");
+    const have = new Set(S.all("hr_person").map((p) => `${p.full_name.toLowerCase()}|${p.dept_code}`));
     let n = 0;
+    const skipped = [];
     for (const r of rows.slice(1)) {
-      const name = String(r[iname] ?? "").trim(), pos = String(r[ipos] ?? "").trim();
-      if (!name || !pos || have.has(`${name.toLowerCase()}|${pos.toLowerCase()}`)) continue;
-      const g = String(igrp != null ? r[igrp] ?? "" : "").trim().toLowerCase();
-      await M.save("personnel", { full_name: name, position: pos, grp: g.includes("smd") || g.includes("staff") ? "smd_staff" : "stevedore",
-        employer: iemp != null ? (String(r[iemp] ?? "").trim() || null) : null, active: true });
-      have.add(`${name.toLowerCase()}|${pos.toLowerCase()}`);
+      const name = String(r[iname] ?? "").trim(), pos = String(r[ipos] ?? "").trim(), dv = String(r[idept] ?? "").trim().toLowerCase();
+      if (!name || !pos) continue;
+      const dep = depts.find((d) => d.code.toLowerCase() === dv || d.name.toLowerCase() === dv);
+      if (!dep) { skipped.push(name); continue; }
+      if (have.has(`${name.toLowerCase()}|${dep.code}`)) continue;
+      const ev = iemp != null ? String(r[iemp] ?? "").trim().toLowerCase() : "";
+      const emp = ev && !["cpc", "direct"].includes(ev) ? S.live("contractor").find((c) => c.name.toLowerCase() === ev) : null;
+      const lv = iloc != null ? String(r[iloc] ?? "").trim().toLowerCase() : "";
+      const ro = iro != null ? String(r[iro] ?? "").trim().toUpperCase() : "";
+      await M.save("hr_person", { full_name: name, position: pos, dept_code: dep.code, employer_id: emp?.id || null, emp_no: ino != null ? (String(r[ino] ?? "").trim() || null) : null,
+        location: HR.LOCATIONS.find((l) => l[1].toLowerCase() === lv || l[0] === lv)?.[0] || null, roster_default: ["D", "N", "O"].includes(ro) ? ro : null, active: true });
+      have.add(`${name.toLowerCase()}|${dep.code}`);
       n++;
     }
-    toast(`${n} person(s) imported`, "good");
+    toast(`${n} person(s) imported${skipped.length ? ` · ${skipped.length} skipped (department not found)` : ""}`, skipped.length ? "" : "good");
     app.refresh(true);
   } catch (e) {
     toast(e.message || String(e), "bad");

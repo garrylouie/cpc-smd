@@ -1,6 +1,7 @@
 // Screens. Each view(root, app) renders into root; app = {nomId, nom(), go(route), refresh()}.
 import * as S from "./store.js";
 import * as M from "./model.js";
+import * as HR from "./hra.js";
 import * as L from "./laytime.js";
 import * as A from "./alerts.js";
 import { h, sheet, toast, confirm, ask, field, select, ring, bars, rows, card, chip, statusChip, isWide } from "./ui.js";
@@ -21,7 +22,7 @@ const dtInput = (v) => h("input", { type: "datetime-local", value: toInput(v || 
 
 // ================================================================ HOME (M7)
 /** the screen that opens a department; departments not yet live open a placeholder dashboard */
-export const deptRoute = (code) => ({ SMD: "home", MPD: "mpd", EMD: "emd", SCM: "scm" })[code] || `d_${code}`;
+export const deptRoute = (code) => ({ SMD: "home", MPD: "mpd", EMD: "emd", SCM: "scm", HRA: "hra" })[code] || `d_${code}`;
 /** YTD cards on the Dashboard summary, registered by each live department's screens */
 export const SUMMARY_CARDS = {};
 /** departments this person works in (TO CPC-DIN-ORM-001 order) */
@@ -598,43 +599,30 @@ async function personSheet(app, p, a, editable) {
   else await M.save("shift_attendance", { ...f, work_shift_id: w.id, personnel_id: p.id, attendance: st.value, nomination_id: app.nomId });
   app.refresh(true);
 }
+/** M9 now reads HRA's records: SMD staff attendance and the stevedore headcount for the shift (HRA records them) */
 function attendance(root, app, ws) {
-  const editable = M.canEdit("M9") && (!ws || M.canChange(ws));
-  const rowsAtt = ws ? M.attendanceFor(ws.id) : [];
-  const byPerson = Object.fromEntries(rowsAtt.map((a) => [a.personnel_id, a]));
-  const people = S.live("personnel").filter((p) => p.active !== false);
-  const present = rowsAtt.filter((a) => M.PRESENT.includes(a.attendance)).length;
+  const d = shiftSel.date, sh = shiftSel.code;
+  const ps = HR.people({ dept: "SMD" }).filter((p) => !HR.HEADCOUNT_TYPES.includes(HR.employer(p)?.contractor_type));
+  const onShift = ps.filter((p) => { const a = HR.attFor(p.id, d); return a ? a.shift === sh : HR.CODE_SHIFT[HR.rosterCode(p, d)] === sh; });
+  const present = onShift.filter((p) => HR.attFor(p.id, d)?.att_status === "present").length;
+  const hc = HR.headcounts(d, sh);
+  const tot = hc.reduce((x, y) => x + y.headcount, 0);
   root.append(card(null, h("div", { class: "row1", style: "display:flex;justify-content:space-between;align-items:center" },
-    h("div", {}, h("div", { class: "big" }, String(present)), h("div", { class: "muted" }, `present of ${people.length} listed · ${ws ? M.STATUS_LABEL[ws.status] : "not started"}`)),
-    h("div", { class: "inrow", style: "flex:0" }, ws ? h("button", { class: "btn small", onclick: () => openReport(R.attendance(ws)) }, "Report") : null,
-    editable ? h("button", { class: "btn", onclick: async () => {
-      const w = await M.getOrCreateShift(shiftSel.date, shiftSel.code);
-      for (const p of people) if (!byPerson[p.id]) await M.save("shift_attendance", { work_shift_id: w.id, personnel_id: p.id, attendance: "present", nomination_id: app.nomId });
-      toast("All marked present", "good"); app.refresh(true);
-    } }, "All present") : null))));
-  if (!shiftSel.grp) shiftSel.grp = "all";
-  root.append(h("div", { class: "seg", style: "margin:4px 0" }, [["all", "All"], ["stevedore", "Stevedores"], ["smd_staff", "SMD staff"]].map(([k, l]) =>
-    h("button", { class: shiftSel.grp === k ? "on" : "", onclick: () => { shiftSel.grp = k; app.refresh(); } }, l))));
-  for (const [grp, label] of [["stevedore", "Stevedores"], ["smd_staff", "SMD staff"]]) {
-    if (shiftSel.grp !== "all" && shiftSel.grp !== grp) continue;
-    const ps = people.filter((p) => p.grp === grp).sort((a, b) => (a.position + a.full_name).localeCompare(b.position + b.full_name));
-    if (!ps.length) continue;
-    const box = card(label);
-    for (const p of ps) {
-      const a = byPerson[p.id];
-      const extra = a ? [a.time_in ? `in ${hhmmOf(a.time_in)}` : null, a.time_out ? `out ${hhmmOf(a.time_out)}` : null, a.hatch_gang, a.remarks].filter(Boolean).join(" · ") : "";
-      box.append(h("div", { class: "att" }, h("div", { class: "who", onclick: () => personSheet(app, p, a, editable) }, h("b", {}, p.full_name),
-        h("span", {}, p.position + (extra ? " · " + extra : "") + " ›")),
-        h("div", { class: "seg" }, ATT.map(([k, l]) => h("button", { class: a?.attendance === k ? "on" : "", disabled: !editable, onclick: async () => {
-          const w = await M.getOrCreateShift(shiftSel.date, shiftSel.code);
-          if (a) await M.save("shift_attendance", { attendance: k }, a);
-          else await M.save("shift_attendance", { work_shift_id: w.id, personnel_id: p.id, attendance: k, nomination_id: app.nomId });
-          app.refresh(true);
-        } }, l)))));
-    }
-    root.append(box);
+    h("div", {}, h("div", { class: "big" }, String(present)), h("div", { class: "muted" }, `SMD staff present of ${onShift.length} on shift · stevedores ${tot}`)),
+    h("button", { class: "btn small", onclick: () => openReport(HR.dailyReport(d, sh, "SMD")) }, "Report")),
+  h("p", { class: "muted", style: "margin-top:6px" }, "Attendance is recorded by HR and Admin (timekeepers). Report corrections to HRA on the Timekeeping Correction Form (F-016).")));
+  const box = card("SMD staff");
+  for (const p of onShift.sort((a, b) => a.position.localeCompare(b.position) || a.full_name.localeCompare(b.full_name))) {
+    const a = HR.attFor(p.id, d);
+    box.append(h("div", { class: "att" }, h("div", { class: "who" }, h("b", {}, p.full_name),
+      h("span", {}, [p.position, a?.time_in ? `in ${HR.hhmmOf(a.time_in)}` : null, a?.time_out ? `out ${HR.hhmmOf(a.time_out)}` : null].filter(Boolean).join(" · "))),
+    chip(a ? HR.STATUS_LABEL[a.att_status] : "Not recorded", a?.att_status === "present" ? "f0 good" : a ? "" : "fp")));
   }
-  if (!people.length) root.append(card(null, h("div", { class: "empty" }, "No personnel listed. Add them under More → Master data → Personnel.")));
+  if (!onShift.length) box.append(h("div", { class: "empty" }, "No SMD staff on this shift in HRA's records."));
+  root.append(box);
+  root.append(card("Stevedores (headcount by HRA)", hc.length ? h("div", {}, hc.map((x) => h("div", { class: "att" }, h("div", { class: "who" }, h("b", {}, x.position),
+    h("span", {}, S.get("contractor", x.contractor_id)?.name || "")), h("b", {}, String(x.headcount))))) : h("div", { class: "empty" }, "No headcount recorded for this shift.")));
+  void ws; void app;
 }
 
 function turnover(root, app, ws) {

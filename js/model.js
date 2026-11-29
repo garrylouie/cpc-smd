@@ -10,10 +10,12 @@ export const MODULES = { M0: "Nominations", M1: "SOF Events", M2: "Draft Survey 
   M8: "Anchorage & Shifting", M9: "Shift Attendance", M10: "Shift Turnover", MD: "Master Data (shared)",
   PM: "MPD Master Data", P1: "Shift Line-up & Log", P2: "Trip Tickets", P3: "Stockyard & Reclaim", P4: "Shift Lock & Production Reports",
   EM: "EMD Master Data (register, PM intervals)", E1: "Unit Status & SMR", E2: "Breakdowns & Work Orders", E3: "PM Planning & Extensions",
-  E4: "Fuel Accountability (EMD)", E5: "EMD KPIs & Reports", SM: "SCM Master Data (tanks, fuel trucks)", S1: "Fuel Depot & Dispensing" };
+  E4: "Fuel Accountability (EMD)", E5: "EMD KPIs & Reports", SM: "SCM Master Data (tanks, fuel trucks)", S1: "Fuel Depot & Dispensing",
+  HM: "HRA Master Data (people, holidays, leave credits)", H1: "Rosters (F-015)", H2: "Timekeeping & Attendance", H3: "Overtime, Leave & Corrections",
+  H4: "Cut-off & Payroll Time Summary", H5: "Agencies, Guards & Contractor Headcount", H6: "HRA Reports" };
 const ALL_A = Object.fromEntries(Object.keys(MODULES).map((m) => [m, "A"]));
 /** which department a module belongs to (migration 013 module_dept): M* SMD, P* MPD, E* EMD, S* SCM, MD every department */
-export const moduleDept = (m) => (m === "MD" ? null : ({ M: "SMD", P: "MPD", E: "EMD", S: "SCM" })[m[0]] || null);
+export const moduleDept = (m) => (m === "MD" ? null : ({ M: "SMD", P: "MPD", E: "EMD", S: "SCM", H: "HRA" })[m[0]] || null);
 const BUILT_IN = [   // used only until the first sync brings the server's role table
   ["shipment_clerk", "Shipment Clerk", { M0: "E", M1: "R", M2: "R", M3: "E", M8: "R", M9: "R", M10: "R" }, 0, 0, 0],
   ["vessel_monitoring", "Vessel Monitoring", { M1: "E", M3: "E", M8: "E", M9: "E", M10: "E" }, 0, 0, 0],
@@ -37,6 +39,9 @@ const BUILT_IN = [   // used only until the first sync brings the server's role 
   ["warehouseman", "Warehouseman / Depot Storekeeper", { SM: "", S1: "E" }, 0, 0, 0],
   ["fuelman", "Fuelman (depot)", { SM: "", S1: "E" }, 0, 0, 0],
   ["fuel_tender", "Fuel Tender", { SM: "", S1: "E" }, 0, 0, 0],
+  ["hra_head", "HR and Admin Head", { HM: "E", H1: "A", H2: "A", H3: "A", H4: "A", H5: "A", H6: "A", MD: "E" }, 0, 0, 1],
+  ["hr_officer", "HR Officer", { HM: "E", H1: "E", H2: "E", H3: "E", H4: "E", H5: "E", H6: "R", MD: "E" }, 0, 0, 0],
+  ["timekeeper", "Timekeeper", { HM: "", H1: "", H2: "E", H3: "E", H4: "", H5: "E", H6: "" }, 0, 0, 0],
 ];
 
 function roleDef(code) {
@@ -115,7 +120,8 @@ const DEFAULTS = {
   craft: { name: "", craft_type: "lct", owner: null, capacity_mt: null, idx_loading_h: null, idx_travel_out_h: null,
     idx_unloading_h: null, idx_travel_back_h: null, active: true },
   loading_point: { name: "", active: true },
-  contractor: { name: "", contact_person: null, phone: null, rate_php_per_tl: null, contract_no: null, remarks: null, active: true },
+  contractor: { name: "", contact_person: null, phone: null, rate_php_per_tl: null, contract_no: null, remarks: null, active: true,
+    contractor_type: null, licence_no: null, licence_until: null, contract_from: null, contract_until: null, accredited_until: null, guards_per_shift: null, posts: null },
   lct_trip_load: { nomination_id: null, lct_trip_id: null, contractor_id: null, truckloads: 0 },
   // Mine Production (migration 012)
   mine_area: { code: null, name: "", remarks: null, active: true },
@@ -148,6 +154,20 @@ const DEFAULTS = {
   fuel_move: { moved_at: null, kind: "issue", tank_id: null, to_tank_id: null, unit_id: null, litres: 0, meter_before: null, meter_after: null, smr: null,
     tender: null, operator: null, seal_no: null, ref: null, remarks: null },
   fuel_dip: { tank_id: null, dip_date: null, dip_l: 0, meter: null, note: null },
+  // HR and Admin (migration 015)
+  hr_person: { emp_no: null, full_name: "", position: "", dept_code: "", employer_id: null, location: null, biometric_id: null, roster_default: null,
+    date_hired: null, separated_on: null, remarks: null, active: true },
+  hr_holiday: { hol_date: null, name: "", kind: "regular" },
+  hr_leave_credit: { person_id: null, year: null, leave_type: "sil", days: 0 },
+  hr_roster: { person_id: null, month: null, days: {} },
+  hr_attendance: { person_id: null, work_date: null, shift: "day", att_status: "present", time_in: null, time_out: null, source: "tick", late_min: null,
+    undertime_min: null, hours_worked: null, night_hours: null, ot_hours: null, unapproved_ot: null, day_type: null, remarks: null, corr_reason: null, corr_approved_by: null },
+  hr_ot: { person_id: null, date_from: null, date_to: null, hours_per_day: 0, reason: null, approved_by_name: "", approved_on: null, emergency: false },
+  hr_leave: { person_id: null, leave_type: "vl", date_from: null, date_to: null, days: 0, reason: null, approved_by_name: null, med_cert: false },
+  hr_cutoff: { period_start: null, period_end: null, signoffs: {}, approved_by: null, approved_at: null, sent_at: null, remarks: null },
+  hr_headcount: { work_date: null, shift: "day", contractor_id: null, position: "", headcount: 0, remarks: null },
+  hr_compliance: { contractor_id: null, month: null, sss: false, philhealth: false, pagibig: false, wages: false, thirteenth: false, verified_by_name: null, notes: null },
+  hr_incident: { occurred_at: null, location: null, kind: "other", description: "", persons: null, action_taken: null, reported_by: null, inc_state: "open" },
   reclaim_instruction: { instr_no: "", issued_on: null, valid_until: null, nomination_id: null, target_ni: null, target_fe: null, lines: [], special: null,
     issued_by: null, received_by: null, instr_state: "issued" },
 };
@@ -369,21 +389,22 @@ export async function getOrCreateShift(date, code) {
 export const attendanceFor = (wsId) => S.live("shift_attendance").filter((a) => a.work_shift_id === wsId);
 export const PRESENT = ["present", "late", "half_shift"];
 
+/** turnover text: SMD staff and stevedore headcount for the shift, from HRA's records (migration 015) */
 export function attendanceSummary(ws) {
-  const rows = ws ? attendanceFor(ws.id) : [];
-  if (!rows.length) return "No attendance recorded.";
+  if (!ws) return "No attendance recorded.";
+  const ps = S.live("hr_person").filter((p) => p.dept_code === "SMD" && p.active !== false);
+  const att = S.live("hr_attendance").filter((a) => a.work_date === ws.shift_date && a.shift === ws.shift && ps.some((p) => p.id === a.person_id));
+  const hc = S.live("hr_headcount").filter((x) => x.work_date === ws.shift_date && x.shift === ws.shift);
   const out = [];
-  for (const [grp, label] of [["stevedore", "Stevedores"], ["smd_staff", "SMD staff"]]) {
-    const g = rows.filter((r) => S.get("personnel", r.personnel_id)?.grp === grp);
-    if (!g.length) continue;
-    const cnt = (k) => g.filter((r) => r.attendance === k).length;
+  if (att.length) {
+    const cnt = (f) => att.filter(f).length;
     const pos = {};
-    for (const r of g) if (PRESENT.includes(r.attendance)) { const p = S.get("personnel", r.personnel_id).position; pos[p] = (pos[p] || 0) + 1; }
-    const posTxt = Object.keys(pos).sort().map((p) => `${p} ${pos[p]}`).join(", ");
-    out.push(`${label}: ${cnt("present") + cnt("late") + cnt("half_shift")} present / ${g.length} listed ` +
-      `(absent ${cnt("absent")}, leave ${cnt("leave")})` + (posTxt ? " – " + posTxt : ""));
+    for (const a of att.filter((x) => x.att_status === "present")) { const p = S.get("hr_person", a.person_id).position; pos[p] = (pos[p] || 0) + 1; }
+    out.push(`SMD staff: ${cnt((a) => a.att_status === "present")} present / ${att.length} recorded (absent ${cnt((a) => ["absent", "awol"].includes(a.att_status))}, `
+      + `leave ${cnt((a) => a.att_status.startsWith("leave_"))})` + (Object.keys(pos).length ? " – " + Object.keys(pos).sort().map((p) => `${p} ${pos[p]}`).join(", ") : ""));
   }
-  return out.join("\n");
+  if (hc.length) out.push(`Stevedores: ${hc.reduce((s, x) => s + x.headcount, 0)} – ` + hc.map((x) => `${x.position} ${x.headcount}`).join(", "));
+  return out.length ? out.join("\n") : "No attendance recorded.";
 }
 
 /** auto text for the turnover report (same as the desktop) */

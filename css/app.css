@@ -344,3 +344,15 @@ details > summary.fl { cursor: pointer; margin: 10px 0 6px; }
 table.cyc th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px; border-bottom: 1px solid var(--card-b); }
 table.cyc td:nth-child(n+2), table.cyc th:nth-child(n+2) { text-align: right; white-space: nowrap; }
 .list + .btn, .kv.kpis + .list { margin-top: 8px; } table.cyc tr.tap { cursor: pointer; } table.cyc tr.tap:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+/* HRA roster grid and timekeeping rows */
+table.roster { border-collapse: collapse; font-size: 12px; }
+table.roster th, table.roster td { border: 1px solid var(--line, rgba(255,255,255,.12)); padding: 3px 4px; text-align: center; min-width: 22px; }
+table.roster th.sun, table.roster th.hol { color: var(--bad, #f87171); }
+table.roster td.nm { text-align: left; min-width: 160px; cursor: pointer; position: sticky; left: 0; background: var(--card, #13203a); }
+table.roster td.rc { cursor: pointer; font-weight: 600; }
+table.roster td.cD { background: color-mix(in srgb, #3b82f6 25%, transparent); }
+table.roster td.cN { background: color-mix(in srgb, #8b5cf6 30%, transparent); }
+table.roster td.cO { background: color-mix(in srgb, #10b981 22%, transparent); }
+table.roster td.cR { color: var(--muted, #94a3b8); }
+table.roster td.cL { background: color-mix(in srgb, #f59e0b 25%, transparent); }
+.item.att-row .inrow input, .item.att-row .inrow select { min-height: 36px; }

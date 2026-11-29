@@ -6,6 +6,7 @@ import * as M from "./model.js";
 import { ms, fmt, fmtDay, local, fromLocal, n0, shiftWindow } from "./util.js";
 import * as P from "./mpd.js";
 import * as E from "./emd.js";
+import * as HR from "./hra.js";
 
 const H = 3600e3, DAY = 864e5;
 /** roles that receive laytime alerts by default; an Admin can add others (right "laytime_alerts") or turn it off per person */
@@ -181,6 +182,7 @@ export function alerts() {
   }
   if (M.inDept("MPD")) mpdAlerts(add, now);
   if (M.inDept("EMD")) emdAlerts(add, now);
+  if (M.inDept("HRA")) hraAlerts(add, now);
   if (M.inDept("SCM") || (M.inDept("EMD") && M.canSee("E4"))) fuelAlerts(add, now);
   const rank = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
@@ -268,6 +270,53 @@ function fuelAlerts(add, now) {
     detail: "SOP-004 §6.3.3: follow up with the EMD Dispatcher the same shift", target: { kind: "route", route } });
   if (M.inDept("EMD")) for (const f of E.fuelFlags(now)) add({ id: `fuel-rate-${f.u.id}`, level: "info", kind: "check",
     title: `${f.u.unit_no}: fuel rate ${f.r.lph.toFixed(1)} L/h, ${(f.d * 100).toFixed(0)}% vs baseline`, detail: `Baseline ${f.b.lph.toFixed(1)} L/h (${f.b.src}) · check for faults, recording errors or losses`, target: { kind: "route", route: "efuel" } });
+}
+
+/** HR and Admin: records missing, missed punch, AWOL streak, fatigue, OT not approved, roster due, cut-off due, agencies (HRA-SOP-003, -007, -010) */
+function hraAlerts(add, now) {
+  const route = (r) => ({ kind: "route", route: r });
+  const d = HR.today(), y = HR.addDays(d, -1);
+  const miss = HR.missing(y);
+  if (miss.length) add({ id: `hra-miss-${y}-${miss.length}`, level: "warn", kind: "missing", title: `${miss.length} rostered person(s) without attendance on ${y}`,
+    detail: miss.slice(0, 6).map((p) => p.full_name).join(", ") + (miss.length > 6 ? " …" : ""), target: route("timekeeping") });
+  const ppl = HR.people();
+  for (const p of ppl) {
+    const k = HR.awolStreak(p, y);
+    if (k >= 5) add({ id: `hra-awol-${p.id}-${k}`, level: "crit", kind: "check", title: `${p.full_name}: AWOL ${k} working days in a row`,
+      detail: "SOP-003 §6.6.1: Notice to Explain to the last known address (SOP-004)", target: route("timekeeping") });
+    for (const dd of [y, d]) {
+      const a = HR.attFor(p.id, dd);
+      if (!a) continue;
+      const f = HR.fatigue(p, dd);
+      if (f) add({ id: `hra-fat-${p.id}-${dd}`, level: "warn", kind: "check", title: `${p.full_name} ${dd}: fatigue – ${f}`, detail: "SOP-003 §6.8: ≤ 12 h a shift, ≥ 10 h rest", target: route("timekeeping") });
+      if (a.unapproved_ot > 0) add({ id: `hra-ot-${p.id}-${dd}`, level: "info", kind: "check", title: `${p.full_name} ${dd}: ${a.unapproved_ot} h beyond 8 without OT authorisation`,
+        detail: "SOP-003 §6.4.1: unapproved hours are not paid as OT – file F-013 or correct the time", target: route("otleave") });
+      if (a.att_status === "present" && a.time_in && !a.time_out && now - ms(a.time_in) > 14 * 3600e3)
+        add({ id: `hra-out-${p.id}-${dd}`, level: "warn", kind: "missing", title: `${p.full_name} ${dd}: missed time-out`, detail: "File a Timekeeping Correction (F-016) within 2 working days", target: route("timekeeping") });
+    }
+  }
+  const l = local(now);
+  if (l.d >= 25 && M.canEdit("H1")) {
+    const next = HR.monthOf(HR.addDays(`${d.slice(0, 7)}-01`, 40));
+    const none = ppl.filter((p) => !HR.HEADCOUNT_TYPES.includes(HR.employer(p)?.contractor_type) && !HR.rosterRow(p.id, next));
+    if (none.length) add({ id: `hra-roster-${next}`, level: "warn", kind: "missing", title: `Roster for ${next}: ${none.length} person(s) without a roster`,
+      detail: "SOP-003 §6.2.1: monthly roster by the 25th of the previous month (F-015)", target: route("rosters") });
+  }
+  const prev = HR.periodOf(HR.addDays(HR.periodOf(d)[0], -1));
+  if (!HR.cutoffRow(prev[0])?.approved_at && M.canSee("H4")) {
+    const due = HR.dueOf(prev[1]);
+    add({ id: `hra-cut-${prev[0]}`, level: d > due ? "crit" : "info", kind: "missing", title: `Time summary ${prev[0]} – ${prev[1]} not yet approved`,
+      detail: `Due to FIN / PGR by ${due} (2 working days after cut-off)`, target: route("cutoff") });
+  }
+  const lastM = HR.monthOf(HR.addDays(`${d.slice(0, 7)}-01`, -1));
+  for (const c of HR.contractors()) {
+    for (const f of HR.agencyFlags(c, now)) add({ id: `hra-ag-${c.id}-${f.text}`, level: f.level, kind: "check", title: `${c.name}: ${f.text}`, detail: "Master data → Contractors & agencies", target: route("agencies") });
+    if (["security", "manpower"].includes(c.contractor_type) && !HR.compOk(HR.compliance(c.id, lastM)) && l.d >= 10)
+      add({ id: `hra-comp-${c.id}-${lastM}`, level: "warn", kind: "missing", title: `${c.name}: ${lastM} statutory remittance not verified`, detail: "HRA-SOP-007 §6.2.3 (F-032)", target: route("agencies") });
+  }
+  const sh = l.H >= 7 && l.H < 19 ? { d, s: "day" } : { d: l.H < 7 ? y : d, s: "night" };
+  for (const x of HR.guardCoverage(sh.d, sh.s)) if (x.required && x.present < x.required && (l.H % 12) >= 1)
+    add({ id: `hra-guard-${x.c.id}-${sh.d}-${sh.s}`, level: "warn", kind: "check", title: `${x.c.name}: ${x.present} of ${x.required} guards on the ${sh.s} shift`, detail: "SOP-010 §6.8", target: route("agencies") });
 }
 
 /** number shown on the bell: urgent and warning alerts */
