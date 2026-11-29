@@ -115,6 +115,9 @@ export function kpiByClass(t0, t1, owner = "all") {
 
 // ------------------------------------------------------------------ service meter readings (F-002) and PM (SOP-001)
 const SH = { day: 0, night: 1 };
+/** The meter that drives PM: SMR hours for machines, odometer km for dump trucks (meter_type = "km") */
+export const mu = (u) => (u?.meter_type === "km" ? "km" : "h");
+export const meterName = (u) => (u?.meter_type === "km" ? "Odometer" : "SMR");
 export const readings = (unitId) => S.live("smr_reading").filter((r) => r.unit_id === unitId)
   .sort((a, b) => (a.prod_date === b.prod_date ? SH[a.shift] - SH[b.shift] : a.prod_date.localeCompare(b.prod_date)));
 export const smrNow = (unitId) => { const r = readings(unitId); return r.length ? r[r.length - 1].smr : null; };
@@ -134,6 +137,10 @@ export function smrCheck(unitId) {
   const r = readings(unitId);
   if (r.length < 2) return null;
   const a = r[r.length - 2], b = r[r.length - 1];
+  if (S.get("equipment_unit", unitId)?.meter_type === "km") {          // odometer: no operating-hour comparison
+    const gain = b.smr - a.smr;
+    return gain < 0 ? { gain, ot: 0, diff: null, bad: true, msg: "Odometer went down – wrong entry or meter replaced" } : { gain, ot: 0, diff: 0, bad: false, msg: `+${gain.toFixed(0)} km` };
+  }
   const t0 = ms(shiftWindow(a.prod_date, a.shift)[1]), t1 = ms(shiftWindow(b.prod_date, b.shift)[1]);
   const ot = hours(unitId, t0, t1).ot;
   const gain = b.smr - a.smr;
@@ -159,7 +166,7 @@ export const extensions = (unitId) => S.live("pm_extension").filter((x) => x.uni
 /** PM position of a unit: ok · due (within ±10 %) · overdue (past +10 %, not dispatchable) · extended · nodata */
 export function pmState(u) {
   const interval = u.pm_interval_h, last = lastPm(u), now = smrNow(u.id);
-  if (!interval || !last || now == null) return { status: "nodata", interval, last: last?.smr ?? null, now };
+  if (!interval || !last || now == null) return { mu: mu(u), status: "nodata", interval, last: last?.smr ?? null, now };
   const due = last.smr + interval, used = now - last.smr, ratio = used / interval;
   const ext = extensions(u.id).find((x) => x.approved_at && x.due_smr === due && x.extend_to_smr >= now) || null;
   const pend = extensions(u.id).find((x) => !x.approved_at && x.due_smr === due) || null;
@@ -167,7 +174,7 @@ export function pmState(u) {
   const avg = avgDailySmr(u.id);
   const left = due - now;
   const forecast = avg && avg > 0 ? Date.now() + Math.max(0, left / avg) * DAY : null;
-  return { status, interval, last: last.smr, lastAt: last.at, now, due, used, ratio, level: pmLevel(interval, due), avg, forecast, ext, pend,
+  return { mu: mu(u), status, interval, last: last.smr, lastAt: last.at, now, due, used, ratio, level: pmLevel(interval, due), avg, forecast, ext, pend,
     window: [due - 0.1 * interval, due + 0.1 * interval] };
 }
 export const PM_LABEL = { ok: "OK", due: "Due now (±10%)", overdue: "Overdue – not dispatchable", extended: "Extended", nodata: "No SMR / interval" };

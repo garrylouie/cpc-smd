@@ -6,7 +6,8 @@ import * as R from "./reports.js";
 import * as A from "./alerts.js";
 import * as P from "./mpd.js";
 import * as HR from "./hra.js";
-import { toHtml, toPdf, toXlsx, deliver, loadExcelLib } from "./rwriter.js";
+import { toHtml, toPdf, toXlsx, deliver } from "./rwriter.js";
+import { importBar } from "./imports.js";
 import { formSheet } from "./forms.js";
 import { Offline } from "./cloud.js";
 import { h, sheet, toast, confirm, ask, field, select, card, chip, statusChip } from "./ui.js";
@@ -145,7 +146,7 @@ export async function deleteReason(title, text) {
 const TABLE_NAME = { sof_event: "SOF event", draft_survey_report: "draft survey / daily update", lct_trip: "LCT / barge trip", lct_trip_load: "LCT load",
   vessel_position: "anchorage position", turnover_report: "turnover report", shift_attendance: "attendance", nomination: "nomination", trip_ticket: "trip ticket",
   shift_lineup: "line-up", shift_log: "shift log", unit_status: "unit status", work_order: "work order", fuel_move: "fuel move", fuel_dip: "dip",
-  smr_reading: "SMR reading", stock_pile: "stockpile", equipment_unit: "equipment unit", mine_block: "block", ticket_booklet: "booklet", reclaim_instruction: "reclaim instruction" };
+  smr_reading: "SMR reading", stock_pile: "stockpile", equipment_unit: "equipment unit", mine_block: "mining area", mine_area: "tenement", ticket_booklet: "booklet", reclaim_instruction: "reclaim instruction" };
 const usedText = (used) => used.map(([t, k]) => `${k} ${TABLE_NAME[t] || t.replace(/_/g, " ")}${k > 1 ? "s" : ""}`).join(", ");
 async function deleteNomination(app, n) {
   const used = M.usedBy(n.id, ["nomination_eta"]);
@@ -332,17 +333,17 @@ const CRAFT_TYPES = [["lct", "LCT"], ["barge", "Barge"], ["tug", "Tug"], ["tug_a
 const dm = (deg, pos) => { const h_ = deg >= 0 ? pos : { N: "S", E: "W" }[pos]; const d = Math.abs(deg); return `${Math.floor(d)}° ${((d - Math.floor(d)) * 60).toFixed(3).padStart(6, "0")}'${h_}`; };
 const MASTER = {
   // Mine Production (module PM)
-  mine_area: { mod: "PM", label: "Mining areas", fields: [{ k: "name", label: "Area name", req: true }, { k: "code", label: "Code" },
+  mine_area: { mod: "PM", label: "Tenements", fields: [{ k: "name", label: "Tenement name", req: true }, { k: "code", label: "Code" },
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.name.localeCompare(b.name), title: (r) => r.name, sub: (r) => r.code || "" },
-  mine_block: { mod: "PM", label: "Blocks", fields: [{ k: "block_code", label: "Block ID", req: true },
-    { k: "area_id", label: "Mining area", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
-    { k: "ore_class", label: "Ore class (GEO marking)", type: "choice", opts: () => P.classOpts(true) },
+  mine_block: { mod: "PM", label: "Mining areas", fields: [{ k: "block_code", label: "Mining area ID", req: true, hint: "A division of the tenement. Not a block-model block (the block model is not integrated yet)" },
+    { k: "area_id", label: "Tenement", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
+    { k: "ore_class", label: "Ore class (optional – leave blank until the block model / bench plan is set)", type: "choice", opts: () => P.classOpts(true), hint: "The ore class is always chosen per hauling ticket; a value here only pre-fills the ticket" },
     { k: "block_state", label: "Status", type: "choice", req: true, opts: [["open", "Open"], ["partial", "Partial"], ["mined_out", "Mined out (GEO)"]], dflt: "open" },
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => (a.block_code || "").localeCompare(b.block_code || "", undefined, { numeric: true }), title: (r) => P.blockLabel(r),
     sub: (r) => [P.areaName(r.area_id), r.block_state === "mined_out" ? "mined out" : r.block_state].filter(Boolean).join(" · "),
-    validate: (x, row) => (S.live("mine_block").some((o) => o.block_code === x.block_code && o.area_id === x.area_id && (!row || o.id !== row.id)) ? [`Block ${x.block_code} already exists in that area.`] : []) },
+    validate: (x, row) => (S.live("mine_block").some((o) => o.block_code === x.block_code && o.area_id === x.area_id && (!row || o.id !== row.id)) ? [`Mining area ${x.block_code} already exists in that tenement.`] : []) },
   equipment_unit: { mod: "PM", mods: ["PM", "EM"], label: "Equipment register", fields: [{ k: "unit_no", label: "Unit no.", req: true },
     { k: "equip_type", label: "Type", type: "choice", req: true, opts: P.EQUIP_TYPES, dflt: "dump_truck" },
     { k: "owner_contractor_id", label: "Owner (blank = CPC)", type: "choice", opts: () => M.contractors().map((c) => [c.id, c.name]) },
@@ -350,8 +351,9 @@ const MASTER = {
     { k: "make", label: "Make", section: "EMD register (EMD-F-001)" }, { k: "model", label: "Model" }, { k: "serial_no", label: "Serial / plate no." },
     { k: "year_built", label: "Year", type: "int" }, { k: "commissioned_on", label: "Commissioned", type: "date" },
     { k: "warranty_until", label: "Warranty until", type: "date" }, { k: "warranty_by", label: "Warranty through (dealer, e.g. LTE)" },
-    { k: "pm_interval_h", label: "PM interval (SMR h, decided by EMD Supt)", type: "float", hint: "Base service, e.g. 250 h; levels 500 / 1,000 / 2,000 follow" },
-    { k: "last_pm_smr", label: "Last PM done at SMR (h) – starting value", type: "float" }, { k: "last_pm_on", label: "Last PM date", type: "date" },
+    { k: "meter_type", label: "PM meter", type: "choice", opts: [["hours", "SMR hours (machines)"], ["km", "Odometer km (dump trucks)"]], dflt: "hours", hint: "Dump trucks: Odometer km. The PM interval and last PM below are in this meter" },
+    { k: "pm_interval_h", label: "PM interval (hours, or km for dump trucks; decided by EMD Supt)", type: "float", hint: "Machines e.g. 250 h; dump trucks 5,000 km. Higher levels are 2x / 4x / 8x" },
+    { k: "last_pm_smr", label: "Last PM done at meter (SMR h / odometer km) – starting value", type: "float" }, { k: "last_pm_on", label: "Last PM date", type: "date" },
     { k: "fuel_baseline_lph", label: "Fuel baseline (L/h, OEM) – blank = 3-month average", type: "float" },
     { k: "cpc_fuel", label: "Contractor unit on CPC fuel (contract provides)", type: "bool", dflt: false },
     { k: "accredit_sticker", label: "Accreditation sticker no. (contractor, F-032)" }, { k: "accredit_until", label: "Accreditation valid until", type: "date" },
@@ -360,7 +362,7 @@ const MASTER = {
     sub: (r) => [P.EQUIP_TYPES.find((t) => t[0] === r.equip_type)?.[1], P.ownerName(r), P.TRUCKS.includes(r.equip_type) ? r.truck_class : null].filter(Boolean).join(" · "),
     validate: (x, row) => (S.live("equipment_unit").some((o) => o.unit_no.toLowerCase() === (x.unit_no || "").toLowerCase() && (!row || o.id !== row.id)) ? [`${x.unit_no} already exists.`] : []) },
   dump: { mod: "PM", label: "Dumps", fields: [{ k: "name", label: "Name", req: true }, { k: "kind", label: "Kind", type: "choice", req: true, opts: P.DUMP_KINDS, dflt: "dump" },
-    { k: "area_id", label: "Mining area", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
+    { k: "area_id", label: "Tenement", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.name.localeCompare(b.name), title: (r) => r.name, sub: (r) => [P.DUMP_KINDS.find((k) => k[0] === r.kind)?.[1], P.areaName(r.area_id)].filter(Boolean).join(" · ") },
   truck_factor: { mod: "PM", label: "Truck factors", fields: [{ k: "truck_class", label: "Truck class", req: true, dflt: "Standard" },
@@ -378,7 +380,7 @@ const MASTER = {
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => (a.name || "").localeCompare(b.name || "", undefined, { numeric: true }), title: (r) => r.name,
     sub: (r) => [({ depot_tank: "Depot tank", fuel_truck: "Fuel truck", pump: "Depot pump" })[r.kind], r.depot, r.capacity_l ? `${n0(r.capacity_l)} L` : null].filter(Boolean).join(" · ") },
-  hr_person: { dept: "HRA", mod: "HM", label: "People (employees, agency workers, guards)", fields: [
+  hr_person: { dept: "HRA", mod: "HM", label: "Manpower", fields: [
     { k: "full_name", label: "Full name", req: true }, { k: "emp_no", label: "Employee / ID no." }, { k: "position", label: "Position", req: true },
     { k: "dept_code", label: "Department", type: "choice", req: true, opts: () => S.all("department").sort((a, b) => (a.sort_order ?? 99) - (b.sort_order ?? 99)).map((d) => [d.code, `${d.code} – ${d.name}`]) },
     { k: "employer_id", label: "Employer (blank = CPC direct hire)", type: "choice", opts: () => HR.contractors(["security", "manpower", "other", "services"]).map((c) => [c.id, c.name]),
@@ -436,7 +438,7 @@ const MASTER = {
       return e;
     },
     actions: [{ label: "Past performance", value: "assess", run: (row) => assessmentSheet(row) }] },
-  contractor: { mods: ["MD", "HM"], label: "Contractors & agencies", fields: [{ k: "name", label: "Contractor / agency name", req: true },
+  contractor: { mods: ["MD", "HM"], label: "Agencies & contractors", fields: [{ k: "name", label: "Contractor / agency name", req: true },
     { k: "contractor_type", label: "Type", type: "choice", opts: HR.CONTRACTOR_TYPES, hint: "Security and manpower agencies are monitored by HRA; stevedoring and mining contractors by headcount" },
     { k: "contact_person", label: "Contact person" }, { k: "phone", label: "Phone" }, { k: "rate_php_per_tl", label: "Rate per truckload (PHP)", type: "float" },
     { k: "contract_no", label: "Contract no." }, { k: "contract_from", label: "Contract from", type: "date", section: "Licence, contract, accreditation" },
@@ -454,7 +456,7 @@ const MASTER = {
 
 export function master(root, app) {
   const modsOf = (v) => v.mods || [v.mod || "MD"];
-  const vis = Object.entries(MASTER).filter(([, v]) => modsOf(v).some((m) => M.canSee(m)) && (!v.dept || M.inDept(v.dept)));
+  const vis = Object.entries(MASTER).filter(([, v]) => (modsOf(v).some((m) => M.canSee(m)) || M.canManage()) && (!v.dept || M.inDept(v.dept)));
   if (!master.tab || (master.tab !== "cats" && !vis.some(([k]) => k === master.tab))) master.tab = vis.some(([k]) => k === "hr_person") ? "hr_person" : vis.some(([k]) => k === "vessel") ? "vessel" : vis[0]?.[0] || "cats";
   const tabs = [...vis.map(([k, v]) => [k, v.label]), ...(M.inDept("SMD") ? [["cats", "Categories"]] : [])];
   root.append(h("div", { class: "seg wrap", style: "margin:8px 0" }, tabs.map(([k, l]) => h("button", { class: master.tab === k ? "on" : "", onclick: () => { master.tab = k; app.refresh(); } }, l))));
@@ -467,11 +469,13 @@ export function master(root, app) {
     return;
   }
   const spec = MASTER[master.tab];
-  if (master.tab === "hr_person" && ed) {
-    const inp = h("input", { type: "file", accept: ".csv,.xlsx", style: "display:none", onchange: () => importPersonnel(app, inp.files[0]) });
-    root.append(card(null, h("div", { class: "muted" }, "Everyone whose attendance HRA records: CPC employees, PGR / agency workers and security guards (no app sign-in needed). Stevedoring and mining contractors are counted by headcount, not listed. Import columns: Name, ID no., Position, Department (code), Employer, Location, Default roster (D / N / O)."),
-      h("button", { class: "btn small", style: "margin-top:8px", onclick: () => inp.click() }, "Import from Excel / CSV"), inp));
-  }
+  const BARS = {
+    hr_person: "Everyone whose attendance HRA records: CPC employees, PGR and other service-provider workers, and security guards (no app sign-in needed). Employer blank = CPC. Enrol the agency under Agencies first. Stevedoring and mining contractors are counted by headcount (HRA → Agencies), not listed here.",
+    equipment_unit: "Every unit of the fleet, CPC and contractor. Dump trucks run PM on the odometer (5,000 km); machines on SMR hours. Units beyond repair: Active = no.",
+    contractor: "Security and manpower agencies, stevedoring, mining and other service providers. Licence, contract and accreditation dates feed the HRA alerts.",
+    vessel: "Vessels that may be nominated. Particulars that belong to a voyage (ETA, cargo, draft survey) are entered on the nomination.",
+  };
+  if (BARS[master.tab] && ed) root.append(card(null, ...importBar(app, master.tab, BARS[master.tab])));
   const rows = S.live(master.tab).sort(spec.sort);
   root.append(h("div", { class: "list cols" }, rows.length ? rows.map((r) => h("div", { class: "item tap", onclick: () => editMaster(app, master.tab, r) },
     h("div", { class: "row1" }, h("span", { class: "t" }, spec.title(r)), r.active === false ? chip("inactive", "f0") : null),
@@ -508,71 +512,6 @@ async function editMaster(app, table, row) {
   if (row) await M.save(table, res.values, row); else await M.save(table, res.values);
   toast("Saved", "good");
   app.refresh(true);
-}
-
-async function readTable(file) {
-  if (/\.csv$/i.test(file.name)) {
-    const text = (await file.text()).replace(/^﻿/, "");
-    const rows = [];
-    let row = [], cell = "", q = false;
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i];
-      if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
-      else if (c === '"') q = true;
-      else if (c === ",") { row.push(cell); cell = ""; }
-      else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
-      else cell += c;
-    }
-    if (cell || row.length) { row.push(cell); rows.push(row); }
-    return rows;
-  }
-  const ExcelJS = await loadExcelLib();
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(await file.arrayBuffer());
-  const ws = wb.worksheets[0];
-  const rows = [];
-  ws.eachRow({ includeEmpty: false }, (r) => {
-    const out = [];
-    for (let c = 1; c <= r.cellCount; c++) { const v = r.getCell(c).value; out.push(v == null ? "" : typeof v === "object" ? (v.text ?? v.result ?? String(v)) : String(v)); }
-    rows.push(out);
-  });
-  return rows;
-}
-
-async function importPersonnel(app, file) {
-  if (!file) return;
-  try {
-    const rows = await readTable(file);
-    if (!rows.length) return toast("The file is empty", "bad");
-    const head = rows[0].map((x) => String(x).trim().toLowerCase());
-    const col = (...names) => { const i = head.findIndex((x) => names.includes(x)); return i < 0 ? null : i; };
-    const iname = col("name", "full name"), ipos = col("position"), idept = col("department", "dept"), iemp = col("employer", "agency", "contractor"),
-      ino = col("id no.", "id no", "employee no.", "emp no", "id"), iloc = col("location"), iro = col("default roster", "roster");
-    if (iname == null || ipos == null || idept == null) return toast("The first row must have 'Name', 'Position' and 'Department' columns.", "bad");
-    const depts = S.all("department");
-    const have = new Set(S.all("hr_person").map((p) => `${p.full_name.toLowerCase()}|${p.dept_code}`));
-    let n = 0;
-    const skipped = [];
-    for (const r of rows.slice(1)) {
-      const name = String(r[iname] ?? "").trim(), pos = String(r[ipos] ?? "").trim(), dv = String(r[idept] ?? "").trim().toLowerCase();
-      if (!name || !pos) continue;
-      const dep = depts.find((d) => d.code.toLowerCase() === dv || d.name.toLowerCase() === dv);
-      if (!dep) { skipped.push(name); continue; }
-      if (have.has(`${name.toLowerCase()}|${dep.code}`)) continue;
-      const ev = iemp != null ? String(r[iemp] ?? "").trim().toLowerCase() : "";
-      const emp = ev && !["cpc", "direct"].includes(ev) ? S.live("contractor").find((c) => c.name.toLowerCase() === ev) : null;
-      const lv = iloc != null ? String(r[iloc] ?? "").trim().toLowerCase() : "";
-      const ro = iro != null ? String(r[iro] ?? "").trim().toUpperCase() : "";
-      await M.save("hr_person", { full_name: name, position: pos, dept_code: dep.code, employer_id: emp?.id || null, emp_no: ino != null ? (String(r[ino] ?? "").trim() || null) : null,
-        location: HR.LOCATIONS.find((l) => l[1].toLowerCase() === lv || l[0] === lv)?.[0] || null, roster_default: ["D", "N", "O"].includes(ro) ? ro : null, active: true });
-      have.add(`${name.toLowerCase()}|${dep.code}`);
-      n++;
-    }
-    toast(`${n} person(s) imported${skipped.length ? ` · ${skipped.length} skipped (department not found)` : ""}`, skipped.length ? "" : "good");
-    app.refresh(true);
-  } catch (e) {
-    toast(e.message || String(e), "bad");
-  }
 }
 
 // ================================================================ users & roles

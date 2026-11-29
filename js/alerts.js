@@ -235,7 +235,7 @@ function emdAlerts(add, now) {
   for (const u of E.units()) {
     const p = E.pmState(u);
     if (p.status === "overdue") add({ id: `emd-pm-${u.id}-${p.due}`, level: E.statusAt(u.id)?.state === "operating" ? "crit" : "warn", kind: "check",
-      title: `${u.unit_no}: PM overdue (${Math.round(p.ratio * 100)}% of interval) – not dispatchable`, detail: `PM ${p.level} h was due at ${Math.round(p.due)} h · SOP-001 §6.4.4`, target: route("pm") });
+      title: `${u.unit_no}: PM overdue (${Math.round(p.ratio * 100)}% of interval) – not dispatchable`, detail: `PM ${p.level} ${p.mu} was due at ${Math.round(p.due)} ${p.mu} · SOP-001 §6.4.4`, target: route("pm") });
     const bd = E.breakdownsIn(u.id, now - 30 * DAY, now);
     const rep = {};
     for (const w of bd) if (w.cause_code) rep[w.cause_code] = (rep[w.cause_code] || 0) + 1;

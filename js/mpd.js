@@ -237,7 +237,7 @@ export function shiftReport(date, code, areaId = null) {
   const logs = S.live("shift_log").filter((l) => l.prod_date === date && l.shift === code && (!areaId || !l.area_id || l.area_id === areaId))
     .sort((a, b) => ms(a.log_time) - ms(b.log_time));
   const blocks = [
-    KV(null, [["Production day", date, ""], ["Shift", SHIFT_LABEL[code], ""], ["Area", areaId ? areaName(areaId) : "All areas", ""],
+    KV(null, [["Production day", date, ""], ["Shift", SHIFT_LABEL[code], ""], ["Tenement", areaId ? areaName(areaId) : "All tenements", ""],
       ["Ore from pits", n(po.oreWmt), "WMT"], ["Plan (line-up)", n(plan.wmt) || null, "WMT"],
       ["Waste from pits", n(po.wasteWmt), "WMT"], ["Plan (line-up)", n(plan.waste) || null, "WMT"],
       ["Tickets issued / received / misroute / void / in transit", `${r.issued} / ${r.received} / ${r.misroute} / ${r.void} / ${r.transit}`, ""],

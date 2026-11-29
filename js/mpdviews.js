@@ -143,7 +143,7 @@ function rowsEditor(cols, rowsIn, editable) {
 
 async function lineupSheet(app, l) {
   const ed = M.canEdit("P1") && (!l || M.canChange(l));
-  const area = select([["", "All areas"], ...P.areas().map((a) => [a.id, a.name])], l?.area_id || "");
+  const area = select([["", "All tenements"], ...P.areas().map((a) => [a.id, a.name])], l?.area_id || "");
   const fm = select([["", "—"], ...users((u) => ["mine_foreman", "mpd_superintendent"].includes(u.role)).map((u) => [u.id, u.full_name])], l?.foreman_id || "");
   area.disabled = fm.disabled = !ed;
   const unitsEd = rowsEditor([
@@ -152,12 +152,12 @@ async function lineupSheet(app, l) {
     { k: "task", label: "Task", w: 1, opts: P.TASKS }, { k: "destination", label: "Destination", w: 1 },
     { k: "target_wmt", label: "Target ore WMT", w: 0.7, num: true }, { k: "target_waste_wmt", label: "Target waste WMT", w: 0.7, num: true }], P.J(l?.units, []), ed);
   const tb = P.J(l?.toolbox, {});
-  const tbF = [["time_started", "Toolbox started (06:30 / 18:30)"], ["targets", "Targets (WMT by ore class and waste)"], ["faces", "Faces and blocks"],
+  const tbF = [["time_started", "Toolbox started (06:30 / 18:30)"], ["targets", "Targets (WMT by ore class and waste)"], ["faces", "Faces and mining areas"],
     ["hazards", "Hazards discussed"], ["roads", "Haul road and dump conditions"], ["tarp", "TARP status (rainfall / geotech)"], ["other", "Other instructions"]]
     .map(([k2, lbl]) => { const el = h("input", { type: "text", value: tb[k2] || "", disabled: !ed }); return { k: k2, el, f: field(lbl, el) }; });
   const attEd = rowsEditor([{ k: "name", label: "Name", w: 1.5 }, { k: "position", label: "Position", w: 1.2 }, { k: "company", label: "Company / contractor", w: 1.2 }],
     P.J(l?.attendance, []), ed);
-  const body = h("div", {}, h("div", { class: "inrow" }, field("Area", area), field("Mine Foreman", fm)),
+  const body = h("div", {}, h("div", { class: "inrow" }, field("Tenement", area), field("Mine Foreman", fm)),
     h("div", { class: "fl" }, "A. Units (only EMD-released units; match factor 0.9–1.1)"), unitsEd.el,
     h("details", { open: !!l }, h("summary", { class: "fl" }, "B. Toolbox meeting"), tbF.map((x) => x.f)),
     h("details", {}, h("summary", { class: "fl" }, "C. Attendance (Company and contractor crews)"), attEd.el));
@@ -272,7 +272,7 @@ async function encodeSheet(app, t = null, last = null) {
   const fields = [{ k: "ticket_no", label: "Ticket no. (printed)", type: "int", req: true },
     { k: "truck_id", label: "Truck", type: "choice", req: true, opts: () => P.units(P.TRUCKS).map((u) => [u.id, P.unitLabel(u)]) },
     { k: "driver", label: "Driver" }, { k: "loader_id", label: "Loading unit", type: "choice", opts: () => P.units(P.LOADERS).map((u) => [u.id, P.unitLabel(u)]) },
-    { k: "src", label: "Block ID / source pile", type: "choice", req: true, opts: srcOpts },
+    { k: "src", label: "Mining area / source pile", type: "choice", req: true, opts: srcOpts },
     { k: "material", label: "Material", type: "choice", req: true, opts: P.MATERIALS, dflt: "ore" },
     { k: "ore_class", label: "Ore class (ribbon code)", type: "choice", opts: () => P.classOpts(true) },
     { k: "dst", label: "Destination pile / dump / LCT (as received)", type: "choice", req: true, opts: dstOpts },

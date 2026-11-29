@@ -13,7 +13,7 @@ import { Cloud, CloudError, Offline, rememberOffline, offlineCheck, offlineUser,
 import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 
-const VERSION = "2.9.0";
+const VERSION = "3.0.0";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;

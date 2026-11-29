@@ -128,7 +128,7 @@ const DEFAULTS = {
   mine_block: { area_id: null, block_code: "", ore_class: null, block_state: "open", remarks: null, active: true },
   equipment_unit: { unit_no: "", equip_type: "dump_truck", owner_contractor_id: null, truck_class: "Standard", rated_payload_t: null, remarks: null, active: true,
     make: null, model: null, serial_no: null, year_built: null, commissioned_on: null, warranty_until: null, warranty_by: null, pm_interval_h: null,
-    last_pm_smr: null, last_pm_on: null, fuel_baseline_lph: null, cpc_fuel: false, accredit_sticker: null, accredit_until: null },
+    last_pm_smr: null, last_pm_on: null, fuel_baseline_lph: null, meter_type: "hours", cpc_fuel: false, accredit_sticker: null, accredit_until: null },
   dump: { name: "", kind: "dump", area_id: null, remarks: null, active: true },
   truck_factor: { truck_class: "Standard", source_kind: "pit", material: "ore", wmt: null, bcm: null, remarks: null, active: true },
   stock_pile: { pile_no: "", yard: "mine", ore_class: null, pile_state: "BUILDING", opened_on: null, closed_on: null, sample_no: null, sampled_on: null,
