@@ -15,7 +15,7 @@ import { fmt } from "./util.js";
 import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
 
-const VERSION = "3.2.0";
+const VERSION = "3.2.1";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
@@ -157,7 +157,14 @@ async function boot() {
   localStorage.setItem("cpc_smd_device", M.ctx.device);
   M.ctx.cloud = new Cloud();
   await S.open();
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    const had = !!navigator.serviceWorker.controller;          // false on the very first visit: no reload needed then
+    let done = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {   // a new release took over: load it now, instead of on the next launch
+      if (had && !done) { done = true; location.reload(); }
+    });
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
   // ask the browser not to clear this app's data under storage pressure (laptops and phones)
   if (navigator.storage?.persist) navigator.storage.persist().then((ok) => { M.ctx.persisted = ok; }).catch(() => {});
   let wasWide = isWide();
