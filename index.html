@@ -18,6 +18,22 @@
 <body>
   <div class="login"><div class="box"><img src="icons/icon-192.png" alt=""><h1>CPC-DIN</h1><p class="muted">Loading…</p></div></div>
   <noscript>CPC-DIN needs JavaScript.</noscript>
+  <script>
+    // If the app has not started after a few seconds (an interrupted update, an old cached file), offer a repair that clears the
+    // cached app files on this device. Saved records and the sign-in are kept (they are in IndexedDB, which this does not touch).
+    setTimeout(function () {
+      var m = document.querySelector(".login .muted");
+      if (!m || m.textContent.indexOf("Loading") !== 0) return;
+      m.textContent = "The app did not start. This is usually an update that did not finish on this device.";
+      var b = document.createElement("button"); b.textContent = "Repair and reload"; b.style.cssText = "margin-top:14px;padding:10px 18px;font-size:16px;border-radius:8px;border:0;background:#2d6cdf;color:#fff";
+      b.onclick = function () {
+        var done = function () { location.reload(); };
+        Promise.all([navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (r) { return Promise.all(r.map(function (x) { return x.unregister(); })); }) : 0,
+          window.caches ? caches.keys().then(function (k) { return Promise.all(k.map(function (x) { return caches.delete(x); })); }) : 0]).then(done, done);
+      };
+      m.parentNode.appendChild(b);
+    }, 8000);
+  </script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>
