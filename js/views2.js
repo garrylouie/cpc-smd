@@ -146,7 +146,7 @@ export async function deleteReason(title, text) {
 const TABLE_NAME = { sof_event: "SOF event", draft_survey_report: "draft survey / daily update", lct_trip: "LCT / barge trip", lct_trip_load: "LCT load",
   vessel_position: "anchorage position", turnover_report: "turnover report", shift_attendance: "attendance", nomination: "nomination", trip_ticket: "trip ticket",
   shift_lineup: "line-up", shift_log: "shift log", unit_status: "unit status", work_order: "work order", fuel_move: "fuel move", fuel_dip: "dip",
-  smr_reading: "SMR reading", stock_pile: "stockpile", equipment_unit: "equipment unit", mine_block: "mining area", mine_area: "tenement", ticket_booklet: "booklet", reclaim_instruction: "reclaim instruction" };
+  smr_reading: "SMR reading", stock_pile: "stockpile", equipment_unit: "equipment unit", mine_block: "mining area", mine_area: "tenement", rain_gauge: "rain gauge", ticket_booklet: "booklet", reclaim_instruction: "reclaim instruction" };
 const usedText = (used) => used.map(([t, k]) => `${k} ${TABLE_NAME[t] || t.replace(/_/g, " ")}${k > 1 ? "s" : ""}`).join(", ");
 async function deleteNomination(app, n) {
   const used = M.usedBy(n.id, ["nomination_eta"]);
@@ -351,7 +351,7 @@ const MASTER = {
     { k: "make", label: "Make", section: "EMD register (EMD-F-001)" }, { k: "model", label: "Model" }, { k: "serial_no", label: "Serial / plate no." },
     { k: "year_built", label: "Year", type: "int" }, { k: "commissioned_on", label: "Commissioned", type: "date" },
     { k: "warranty_until", label: "Warranty until", type: "date" }, { k: "warranty_by", label: "Warranty through (dealer, e.g. LTE)" },
-    { k: "meter_type", label: "PM meter", type: "choice", opts: [["hours", "SMR hours (machines)"], ["km", "Odometer km (dump trucks)"]], dflt: "hours", hint: "Dump trucks: Odometer km. The PM interval and last PM below are in this meter" },
+    { k: "meter_type", label: "PM meter", type: "choice", opts: [["hours", "SMR hours (machines)"], ["km", "Odometer km (dump trucks, service vehicles)"], ["days", "No meter – PM by calendar days"]], dflt: "hours", hint: "Service vehicle without an odometer: calendar days (PM interval in days, last PM date below)" },
     { k: "pm_interval_h", label: "PM interval (hours, or km for dump trucks; decided by EMD Supt)", type: "float", hint: "Machines e.g. 250 h; dump trucks 5,000 km. Higher levels are 2x / 4x / 8x" },
     { k: "last_pm_smr", label: "Last PM done at meter (SMR h / odometer km) – starting value", type: "float" }, { k: "last_pm_on", label: "Last PM date", type: "date" },
     { k: "fuel_baseline_lph", label: "Fuel baseline (L/h, OEM) – blank = 3-month average", type: "float" },
@@ -438,6 +438,9 @@ const MASTER = {
       return e;
     },
     actions: [{ label: "Past performance", value: "assess", run: (row) => assessmentSheet(row) }] },
+  rain_gauge: { mod: "V1", label: "Rain gauges", fields: [{ k: "name", label: "Gauge name", req: true }, { k: "area_id", label: "Tenement (one gauge per tenement)", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
+    { k: "location", label: "Location / description" }, { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.name || "").localeCompare(b.name || ""), title: (r) => r.name, sub: (r) => (r.area_id ? P.areaName(r.area_id) : "") },
   contractor: { mods: ["MD", "HM"], label: "Agencies & contractors", fields: [{ k: "name", label: "Contractor / agency name", req: true },
     { k: "contractor_type", label: "Type", type: "choice", opts: HR.CONTRACTOR_TYPES, hint: "Security and manpower agencies are monitored by HRA; stevedoring and mining contractors by headcount" },
     { k: "contact_person", label: "Contact person" }, { k: "phone", label: "Phone" }, { k: "rate_php_per_tl", label: "Rate per truckload (PHP)", type: "float" },

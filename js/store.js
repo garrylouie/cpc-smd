@@ -10,7 +10,8 @@ export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel",
   "mine_area", "mine_block", "equipment_unit", "dump", "truck_factor", "stock_pile", "shift_lineup", "shift_log", "ticket_booklet",
   "trip_ticket", "shift_lock", "reclaim_instruction",
   "unit_status", "smr_reading", "work_order", "pm_extension", "fuel_tank", "fuel_move", "fuel_dip",
-  "hr_person", "hr_holiday", "hr_leave_credit", "hr_roster", "hr_attendance", "hr_ot", "hr_leave", "hr_cutoff", "hr_headcount", "hr_compliance", "hr_incident"];
+  "hr_person", "hr_holiday", "hr_leave_credit", "hr_roster", "hr_attendance", "hr_ot", "hr_leave", "hr_cutoff", "hr_headcount", "hr_compliance", "hr_incident",
+  "rain_gauge", "rain_log", "plan_target"];
 const KEY = { app_role_def: "code", department: "code" };
 const EXTRA = ["outbox", "audit", "conflicts", "state"];
 

@@ -116,8 +116,14 @@ export function kpiByClass(t0, t1, owner = "all") {
 // ------------------------------------------------------------------ service meter readings (F-002) and PM (SOP-001)
 const SH = { day: 0, night: 1 };
 /** The meter that drives PM: SMR hours for machines, odometer km for dump trucks (meter_type = "km") */
-export const mu = (u) => (u?.meter_type === "km" ? "km" : "h");
-export const meterName = (u) => (u?.meter_type === "km" ? "Odometer" : "SMR");
+export const mu = (u) => ({ km: "km", days: "d" })[u?.meter_type] || "h";
+export const meterName = (u) => ({ km: "Odometer", days: "Calendar" })[u?.meter_type] || "SMR";
+/** units with no meter (some service vehicles) run PM by calendar days: the "meter" is the day number since 2026-01-01 */
+const EPOCH = Date.parse("2026-01-01T00:00:00Z");
+export const dayNo = (t) => Math.floor((t - EPOCH) / DAY);
+const num = (x) => Math.round(x).toLocaleString("en-US");
+/** a meter value for display: a date for calendar units, a number for the rest (with the unit when `withUnit`) */
+export const at = (p, x, withUnit = false) => (x == null ? "–" : p.mu === "d" ? new Date(EPOCH + x * DAY).toISOString().slice(0, 10) : `${num(x)}${withUnit ? ` ${p.mu}` : ""}`);
 export const readings = (unitId) => S.live("smr_reading").filter((r) => r.unit_id === unitId)
   .sort((a, b) => (a.prod_date === b.prod_date ? SH[a.shift] - SH[b.shift] : a.prod_date.localeCompare(b.prod_date)));
 export const smrNow = (unitId) => { const r = readings(unitId); return r.length ? r[r.length - 1].smr : null; };
@@ -154,6 +160,7 @@ const pmWOs = (unitId) => workOrders().filter((w) => w.unit_id === unitId && w.k
 export function lastPm(u) {
   const w = pmWOs(u.id);
   if (w.length) return { smr: w[w.length - 1].smr, at: w[w.length - 1].released_at, level: w[w.length - 1].pm_level };
+  if (u.meter_type === "days") return u.last_pm_on ? { smr: dayNo(Date.parse(`${String(u.last_pm_on).slice(0, 10)}T00:00:00Z`)), at: u.last_pm_on, level: null } : null;
   return u.last_pm_smr != null ? { smr: u.last_pm_smr, at: u.last_pm_on, level: null } : null;
 }
 /** PM service level of the service due at `due` SMR hours: largest of 8×, 4×, 2×, 1× interval that divides it */
@@ -165,13 +172,13 @@ export function pmLevel(interval, due) {
 export const extensions = (unitId) => S.live("pm_extension").filter((x) => x.unit_id === unitId).sort((a, b) => ms(b.created_at) - ms(a.created_at));
 /** PM position of a unit: ok · due (within ±10 %) · overdue (past +10 %, not dispatchable) · extended · nodata */
 export function pmState(u) {
-  const interval = u.pm_interval_h, last = lastPm(u), now = smrNow(u.id);
+  const interval = u.pm_interval_h, last = lastPm(u), now = u.meter_type === "days" ? dayNo(Date.now()) : smrNow(u.id);
   if (!interval || !last || now == null) return { mu: mu(u), status: "nodata", interval, last: last?.smr ?? null, now };
   const due = last.smr + interval, used = now - last.smr, ratio = used / interval;
   const ext = extensions(u.id).find((x) => x.approved_at && x.due_smr === due && x.extend_to_smr >= now) || null;
   const pend = extensions(u.id).find((x) => !x.approved_at && x.due_smr === due) || null;
   const status = ratio > 1.1 ? (ext ? "extended" : "overdue") : ratio >= 0.9 ? "due" : "ok";
-  const avg = avgDailySmr(u.id);
+  const avg = u.meter_type === "days" ? 1 : avgDailySmr(u.id);
   const left = due - now;
   const forecast = avg && avg > 0 ? Date.now() + Math.max(0, left / avg) * DAY : null;
   return { mu: mu(u), status, interval, last: last.smr, lastAt: last.at, now, due, used, ratio, level: pmLevel(interval, due), avg, forecast, ext, pend,

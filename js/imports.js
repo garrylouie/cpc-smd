@@ -5,6 +5,7 @@ import * as S from "./store.js";
 import * as M from "./model.js";
 import * as P from "./mpd.js";
 import * as HR from "./hra.js";
+import * as MP from "./mpe.js";
 import { loadExcelLib, deliver } from "./rwriter.js";
 import { h, sheet, toast } from "./ui.js";
 
@@ -106,8 +107,8 @@ export const IMPORTS = {
       { h: "Serial / chassis", al: ["serial", "serial no.", "vin"], k: "serial_no", t: T.text },
       { h: "Year", k: "year_built", t: T.int, ex: "2022" },
       { h: "Owner", al: ["owner (blank = cpc)", "contractor"], k: "owner_contractor_id", note: "Blank = CPC. Otherwise the contractor exactly as enrolled under Agencies" },
-      { h: "Meter", al: ["meter (hours / km)"], k: "meter_type", ex: "km", note: "hours (SMR) or km (odometer). Blank: km for dump trucks, hours for the rest" },
-      { h: "PM interval", al: ["pm interval (h or km)"], k: "pm_interval_h", t: T.float, ex: "5000", note: "In the unit's meter. Blank: 5,000 km for dump trucks" },
+      { h: "Meter", al: ["meter (hours / km)"], k: "meter_type", ex: "km", note: "hours (SMR), km (odometer) or none (no meter: PM by calendar days). Blank: km for dump trucks and light / service vehicles, hours for the rest" },
+      { h: "PM interval", al: ["pm interval (h or km)"], k: "pm_interval_h", t: T.float, ex: "5000", note: "In the unit's meter (hours, km, or days when there is no meter). Blank: 5,000 km for dump trucks" },
       { h: "Last PM at meter", k: "last_pm_smr", t: T.float, note: "Meter reading at the last PM (starting value)" },
       { h: "Last PM date", k: "last_pm_on", t: T.date },
       { h: "Remarks", k: "remarks", t: T.text, note: "Engine model / serial, location, asset no. …" },
@@ -117,7 +118,8 @@ export const IMPORTS = {
       const ty = choice(P.EQUIP_TYPES)(r.equip_type); if (ty[1]) e.push(`type ${ty[1]}`); r.equip_type = ty[0];
       if (r.owner_contractor_id) { const c = contractorOf(r.owner_contractor_id); if (!c) e.push(`owner "${r.owner_contractor_id}" is not enrolled under Agencies`); else r.owner_contractor_id = c.id; }
       const mt = norm(r.meter_type);
-      r.meter_type = ["km", "odometer", "odo"].includes(mt) ? "km" : ["h", "hr", "hrs", "hours", "smr"].includes(mt) ? "hours" : (P.TRUCKS.includes(r.equip_type) ? "km" : "hours");
+      r.meter_type = ["km", "odometer", "odo"].includes(mt) ? "km" : ["h", "hr", "hrs", "hours", "smr"].includes(mt) ? "hours" : ["none", "calendar", "days", "no meter", "no odometer"].includes(mt) ? "days"
+        : (P.TRUCKS.includes(r.equip_type) || r.equip_type === "light_vehicle" ? "km" : "hours");
       if (r.pm_interval_h == null && r.meter_type === "km" && P.TRUCKS.includes(r.equip_type)) r.pm_interval_h = 5000;
       if (r.active == null) r.active = true;
       r.truck_class = r.truck_class || "Standard";
@@ -143,6 +145,26 @@ export const IMPORTS = {
     key: (r) => `c|${norm(r.name)}`,
     existing: () => S.live("contractor").map((c) => `c|${norm(c.name)}`),
     label1: (r) => r.name,
+  },
+  plan_target: {
+    label: "Plan and targets", file: "CPC-DIN_Plan_template",
+    cols: [
+      { h: "KPI", k: "kpi", t: T.text, req: true, ex: "PROD_ORE", note: "KPI code or name: " + "see the Annual plan grid" },
+      { h: "Month", k: "period", t: T.text, req: true, ex: "2027-01", note: "YYYY-MM" },
+      { h: "Target", k: "target", t: T.float, al: ["plan"] },
+      { h: "Actual (typed KPIs only)", k: "actual_manual", t: T.float, al: ["actual"] },
+      { h: "Remarks", k: "remarks", t: T.text },
+    ],
+    prep(r, e) {
+      const q = norm(r.kpi), k = MP.KPIS.find((x) => norm(x.code) === q || norm(x.name) === q);
+      if (!k) e.push(`KPI "${r.kpi}" is not in the catalogue (${MP.KPIS.map((x) => x.code).join(", ")})`); else r.kpi = k.code;
+      const m = String(r.period || "").match(/^(\d{4})-(\d{1,2})/);
+      if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) e.push("Month must be YYYY-MM"); else r.period = `${m[1]}-${pad(m[2])}`;
+      if (r.target == null && r.actual_manual == null) e.push("needs a Target or an Actual");
+    },
+    key: (r) => `p|${r.kpi}|${r.period}`,
+    existing: () => S.live("plan_target").map((x) => `p|${x.kpi}|${x.period}`),
+    label1: (r) => `${r.kpi} ${r.period}`,
   },
   vessel: {
     label: "Vessels", file: "CPC-DIN_Vessels_template",

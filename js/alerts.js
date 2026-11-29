@@ -7,6 +7,7 @@ import { ms, fmt, fmtDay, local, fromLocal, n0, shiftWindow } from "./util.js";
 import * as P from "./mpd.js";
 import * as E from "./emd.js";
 import * as HR from "./hra.js";
+import * as EN from "./env.js";
 
 const H = 3600e3, DAY = 864e5;
 /** roles that receive laytime alerts by default; an Admin can add others (right "laytime_alerts") or turn it off per person */
@@ -183,6 +184,7 @@ export function alerts() {
   if (M.inDept("MPD")) mpdAlerts(add, now);
   if (M.inDept("EMD")) emdAlerts(add, now);
   if (M.inDept("HRA")) hraAlerts(add, now);
+  if (M.inDept("ENV") || M.inDept("MPD") || M.inDept("MPE")) envAlerts(add);
   if (M.inDept("SCM") || (M.inDept("EMD") && M.canSee("E4"))) fuelAlerts(add, now);
   const rank = { crit: 0, warn: 1, info: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
@@ -235,7 +237,7 @@ function emdAlerts(add, now) {
   for (const u of E.units()) {
     const p = E.pmState(u);
     if (p.status === "overdue") add({ id: `emd-pm-${u.id}-${p.due}`, level: E.statusAt(u.id)?.state === "operating" ? "crit" : "warn", kind: "check",
-      title: `${u.unit_no}: PM overdue (${Math.round(p.ratio * 100)}% of interval) – not dispatchable`, detail: `PM ${p.level} ${p.mu} was due at ${Math.round(p.due)} ${p.mu} · SOP-001 §6.4.4`, target: route("pm") });
+      title: `${u.unit_no}: PM overdue (${Math.round(p.ratio * 100)}% of interval) – not dispatchable`, detail: `PM ${p.level} ${p.mu} was due ${p.mu === "d" ? "on" : "at"} ${E.at(p, p.due, true)} · SOP-001 §6.4.4`, target: route("pm") });
     const bd = E.breakdownsIn(u.id, now - 30 * DAY, now);
     const rep = {};
     for (const w of bd) if (w.cause_code) rep[w.cause_code] = (rep[w.cause_code] || 0) + 1;
@@ -321,3 +323,20 @@ function hraAlerts(add, now) {
 
 /** number shown on the bell: urgent and warning alerts */
 export const badgeCount = (list) => list.filter((a) => a.level !== "info").length;
+
+/** rainfall: heavy rain on a gauge (all who work the pits and the plan), and gauges not read by the evening (Environment) */
+function envAlerts(add) {
+  const route = (r) => ({ kind: "route", route: r });
+  const d = EN.today(), y = EN.addDays(d, -1);
+  for (const g of EN.gauges()) for (const dd of [d, y]) {
+    const v = EN.mm(g.id, dd);
+    if (v != null && v >= EN.HEAVY_MM) add({ id: `env-rain-${g.id}-${dd}`, level: v >= EN.EXTREME_MM ? "crit" : "warn", kind: "check",
+      title: `${g.name}: ${Math.round(v)} mm of rain on ${dd}`, detail: "Check haul roads, sediment ponds and the TARP level for the pits (MPD / ENV)", target: route(M.inDept("ENV") ? "rainfall" : "mpd") });
+  }
+  if (M.inDept("ENV") && local(Date.now()).H >= 17) {
+    const miss = EN.notRecorded(d);
+    if (miss.length) add({ id: `env-miss-${d}-${miss.length}`, level: "warn", kind: "missing", title: `${miss.length} rain gauge(s) not read today`, detail: miss.map((g) => g.name).join(", "), target: route("rainfall") });
+  }
+  const yy = EN.notRecorded(y);
+  if (M.inDept("ENV") && yy.length && !EN.notRecorded(EN.addDays(y, -1)).length) add({ id: `env-miss-${y}-${yy.length}`, level: "warn", kind: "missing", title: `${yy.length} rain gauge(s) not read yesterday (${y})`, detail: yy.map((g) => g.name).join(", "), target: route("rainfall") });
+}

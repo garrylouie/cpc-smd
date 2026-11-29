@@ -12,10 +12,11 @@ export const MODULES = { M0: "Nominations", M1: "SOF Events", M2: "Draft Survey 
   EM: "EMD Master Data (register, PM intervals)", E1: "Unit Status & SMR", E2: "Breakdowns & Work Orders", E3: "PM Planning & Extensions",
   E4: "Fuel Accountability (EMD)", E5: "EMD KPIs & Reports", SM: "SCM Master Data (tanks, fuel trucks)", S1: "Fuel Depot & Dispensing",
   HM: "HRA Master Data (people, holidays, leave credits)", H1: "Rosters (F-015)", H2: "Timekeeping & Attendance", H3: "Overtime, Leave & Corrections",
-  H4: "Cut-off & Payroll Time Summary", H5: "Agencies, Guards & Contractor Headcount", H6: "HRA Reports" };
+  H4: "Cut-off & Payroll Time Summary", H5: "Agencies, Guards & Contractor Headcount", H6: "HRA Reports",
+  V1: "Rainfall Record (rain gauges)", V2: "Environment Reports", Q1: "Plan & Targets (monthly KPI plan)", Q2: "MPE Dashboard (actual vs plan)" };
 const ALL_A = Object.fromEntries(Object.keys(MODULES).map((m) => [m, "A"]));
 /** which department a module belongs to (migration 013 module_dept): M* SMD, P* MPD, E* EMD, S* SCM, MD every department */
-export const moduleDept = (m) => (m === "MD" ? null : ({ M: "SMD", P: "MPD", E: "EMD", S: "SCM", H: "HRA" })[m[0]] || null);
+export const moduleDept = (m) => (m === "MD" ? null : ({ M: "SMD", P: "MPD", E: "EMD", S: "SCM", H: "HRA", V: "ENV", Q: "MPE" })[m[0]] || null);
 const BUILT_IN = [   // used only until the first sync brings the server's role table
   ["shipment_clerk", "Shipment Clerk", { M0: "E", M1: "R", M2: "R", M3: "E", M8: "R", M9: "R", M10: "R" }, 0, 0, 0],
   ["vessel_monitoring", "Vessel Monitoring", { M1: "E", M3: "E", M8: "E", M9: "E", M10: "E" }, 0, 0, 0],
@@ -42,6 +43,10 @@ const BUILT_IN = [   // used only until the first sync brings the server's role 
   ["hra_head", "HR and Admin Head", { HM: "E", H1: "A", H2: "A", H3: "A", H4: "A", H5: "A", H6: "A", MD: "E" }, 0, 0, 1],
   ["hr_officer", "HR Officer", { HM: "E", H1: "E", H2: "E", H3: "E", H4: "E", H5: "E", H6: "R", MD: "E" }, 0, 0, 0],
   ["timekeeper", "Timekeeper", { HM: "", H1: "", H2: "E", H3: "E", H4: "", H5: "E", H6: "" }, 0, 0, 0],
+  ["env_supt", "Environment Superintendent / Officer", { V1: "A", V2: "A", MD: "R" }, 0, 0, 1],
+  ["env_recorder", "Environment Staff (rain gauge reader)", { V1: "E", V2: "R" }, 0, 0, 0],
+  ["mpe_head", "Mine Planning and Engineering Head", { Q1: "A", Q2: "A", P1: "R", P2: "R", P3: "R", P4: "R", E1: "R", E5: "R", S1: "R", H4: "R", V1: "R", MD: "R" }, 0, 0, 1],
+  ["mpe_officer", "MPE Engineer / Planner", { Q1: "E", Q2: "R", P1: "R", P2: "R", P3: "R", P4: "R", E1: "R", E5: "R", S1: "R", V1: "R", MD: "R" }, 0, 0, 0],
 ];
 
 function roleDef(code) {
@@ -167,6 +172,9 @@ const DEFAULTS = {
   hr_cutoff: { period_start: null, period_end: null, signoffs: {}, approved_by: null, approved_at: null, sent_at: null, remarks: null },
   hr_headcount: { work_date: null, shift: "day", contractor_id: null, position: "", headcount: 0, remarks: null },
   hr_compliance: { contractor_id: null, month: null, sss: false, philhealth: false, pagibig: false, wages: false, thirteenth: false, verified_by_name: null, notes: null },
+  rain_gauge: { name: "", area_id: null, location: null, remarks: null, active: true },
+  rain_log: { gauge_id: null, log_date: null, rain_mm: 0, read_at: null, remarks: null },
+  plan_target: { kpi: "", period: "", target: null, actual_manual: null, remarks: null },
   hr_incident: { occurred_at: null, location: null, kind: "other", description: "", persons: null, action_taken: null, reported_by: null, inc_state: "open" },
   reclaim_instruction: { instr_no: "", issued_on: null, valid_until: null, nomination_id: null, target_ni: null, target_fe: null, lines: [], special: null,
     issued_by: null, received_by: null, instr_state: "issued" },

@@ -22,7 +22,7 @@ const dtInput = (v) => h("input", { type: "datetime-local", value: toInput(v || 
 
 // ================================================================ HOME (M7)
 /** the screen that opens a department; departments not yet live open a placeholder dashboard */
-export const deptRoute = (code) => ({ SMD: "home", MPD: "mpd", EMD: "emd", SCM: "scm", HRA: "hra" })[code] || `d_${code}`;
+export const deptRoute = (code) => ({ SMD: "home", MPD: "mpd", EMD: "emd", SCM: "scm", HRA: "hra", ENV: "env", MPE: "mpe" })[code] || `d_${code}`;
 /** YTD cards on the Dashboard summary, registered by each live department's screens */
 export const SUMMARY_CARDS = {};
 /** departments this person works in (TO CPC-DIN-ORM-001 order) */

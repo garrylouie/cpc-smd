@@ -3,6 +3,7 @@
 import * as S from "./store.js";
 import * as M from "./model.js";
 import * as HR from "./hra.js";
+import * as PR from "./payroll.js";
 import { h, sheet, toast, confirm, field, select, ring, card, chip } from "./ui.js";
 import { fmt, iso, ms, n0, n2, pct, local, toInput, fromInput } from "./util.js";
 import { formSheet } from "./forms.js";
@@ -319,6 +320,7 @@ export function cutoff(root, app) {
   h("div", { class: "list", style: "margin-top:8px" }, depts.map((dc) => item(`Department Head sign-off – ${HR.deptName(dc)}`, signs[dc] ? `${signs[dc].name} · ${signs[dc].date}` : "not yet signed",
     chip(signs[dc] ? "Signed" : "Pending", signs[dc] ? "f0 good" : "fp"), M.canEdit("H4") && !c?.approved_at ? () => signSheet(app, d1, d2, dc, c) : null))),
   h("div", { class: "inrow", style: "margin-top:8px" }, h("button", { class: "btn", onclick: () => openReport(HR.timeSummaryReport(d1, d2, co.key, co.dept || null)) }, "Time summary F-012 (PDF / Excel)"),
+    M.canSee("H4") ? h("button", { class: "btn", onclick: async () => { try { toast("Making the payroll workbook…"); const how = await PR.downloadPayroll(d1, d2, co.dept || null); if (how !== "cancelled") toast("Payroll workbook saved. Type the rates on its Rates sheet; they stay on your computer.", "good"); } catch (e) { console.error(e); toast(e.message || String(e), "bad"); } } }, "Payroll workbook (Excel)") : null,
     M.canApproveIn("H4") && !c?.approved_at ? h("button", { class: "btn primary", onclick: async () => {
       const unsigned = HR.payGroups().flatMap((k) => HR.groupRows(d1, d2, k)).map((r) => r.p.dept_code).filter((dc, i, a) => a.indexOf(dc) === i && !signs[dc]);
       if (!(await confirm("Approve and lock the cut-off", `${d1} – ${d2}: the time records of every payroll group are locked; later corrections go through an Admin.${unsigned.length ? ` Not signed yet: ${unsigned.join(", ")}.` : ""}${exc.length ? ` ${exc.length} exception(s) in this group.` : ""}`, "Approve & lock"))) return;

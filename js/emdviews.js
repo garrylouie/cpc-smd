@@ -166,7 +166,7 @@ async function lineupOperating(app) {
 
 function smrTab(root, app, ed) {
   root.append(shiftBar(app));
-  const us = E.units();
+  const us = E.units().filter((u) => u.meter_type !== "days");           // calendar-PM units have no meter to read
   if (!us.length) return root.append(empty("No units on the register."));
   const inputs = [];
   const tbl = h("table", { class: "access cyc" }, h("tr", {}, h("th", {}, "Unit"), h("th", {}, "Last reading"), h("th", {}, `Meter, end of ${view.code} shift`), h("th", {}, "Check")),
@@ -179,7 +179,7 @@ function smrTab(root, app, ed) {
       return h("tr", {}, h("td", {}, u.unit_no, h("div", { class: "muted" }, E.meterName(u) + " " + E.mu(u))), h("td", {}, prev ? `${n2(prev.smr)} ${E.mu(u)} (${prev.prod_date} ${prev.shift})` : "–"), h("td", {}, inp),
         h("td", {}, cur && chk?.bad ? h("span", { class: "bad" }, chk.msg) : cur && chk ? h("span", { class: "muted" }, chk.msg) : ""));
     }));
-  root.append(card(`Service meter readings · ${P.shiftName(view.date, view.code)}`, h("p", { class: "muted" }, "Read at the end of each shift through the Dispatcher (SOP-001 §6.3.1). Machines: SMR in hours. Dump trucks and light vehicles: odometer in km (the basis of their PM)."),
+  root.append(card(`Service meter readings · ${P.shiftName(view.date, view.code)}`, h("p", { class: "muted" }, "Read at the end of each shift through the Dispatcher (SOP-001 §6.3.1). Machines: SMR in hours. Dump trucks and service vehicles: odometer in km (the basis of their PM). Units with no meter run PM by calendar and are not listed."),
     tbl, ed ? h("button", { class: "btn primary", style: "margin-top:10px", onclick: async () => {
       const errs = [], todo = [];
       for (const { u, inp, cur, prev } of inputs) {
@@ -329,18 +329,18 @@ export function pm(root, app) {
   root.append(card("PM due ±10% of interval; at +10% the unit is not dispatched (SOP-001 §6.4)", h("table", { class: "access cyc" },
     h("tr", {}, ...["Unit", "Interval", "Last PM", "Meter now", "Used", "Next service", "Forecast", "Status"].map((t) => h("th", {}, t))),
     xs.map(({ u, p }) => h("tr", { class: "tap", onclick: () => pmSheet(app, u) }, h("td", {}, u.unit_no), h("td", {}, p.interval ? `${n0(p.interval)} ${p.mu}` : "–"),
-      h("td", {}, p.last != null ? n0(p.last) : "–"), h("td", {}, p.now != null ? n0(p.now) : "–"), h("td", {}, p.ratio != null ? pct(p.ratio) : "–"),
-      h("td", {}, p.due != null ? `PM ${n0(p.level)} ${p.mu} at ${n0(p.due)}` : "–"), h("td", {}, p.forecast ? fmt(p.forecast).slice(0, 11) : "–"),
+      h("td", {}, E.at(p, p.last)), h("td", {}, E.at(p, p.now)), h("td", {}, p.ratio != null ? pct(p.ratio) : "–"),
+      h("td", {}, p.due != null ? `PM ${n0(p.level)} ${p.mu} at ${E.at(p, p.due)}` : "–"), h("td", {}, p.forecast ? fmt(p.forecast).slice(0, 11) : "–"),
       h("td", {}, chip(E.PM_LABEL[p.status], E.PM_KIND[p.status])))))));
   root.append(h("button", { class: "btn", onclick: () => openReport(E.earReport()) }, "Equipment Availability Report (F-005)"));
 }
 async function pmSheet(app, u) {
   const p = E.pmState(u);
   const body = h("div", { class: "kvlist" }, ...[["Unit", uLabel(u)], ["Interval", p.interval ? `${n0(p.interval)} ${p.mu}` : "Not set (Master data → Equipment register)"],
-    ["Last PM", p.last != null ? `${n2(p.last)} ${p.mu}${p.lastAt ? ` · ${String(p.lastAt).slice(0, 10)}` : ""}` : "–"], [E.meterName(u) + " now", p.now != null ? `${n2(p.now)} ${p.mu}` : "–"],
-    ["Next service", p.due != null ? `PM ${n0(p.level)} ${p.mu} at ${n0(p.due)} (window ${n0(p.window[0])}–${n0(p.window[1])})` : "–"],
-    [`Average per day`, p.avg ? `${n2(p.avg)} ${p.mu}` : "–"], ["Forecast date", p.forecast ? fmt(p.forecast) : "–"], ["Status", E.PM_LABEL[p.status]],
-    ["Extension", p.ext ? `to ${n0(p.ext.extend_to_smr)} ${p.mu} (approved)` : p.pend ? `to ${n0(p.pend.extend_to_smr)} ${p.mu} – awaiting approval` : "–"]]
+    ["Last PM", p.last != null ? `${E.at(p, p.last, true)}${p.lastAt && p.mu !== "d" ? ` · ${String(p.lastAt).slice(0, 10)}` : ""}` : "–"], [E.meterName(u) + " now", p.now != null ? E.at(p, p.now, true) : "–"],
+    ["Next service", p.due != null ? `PM ${n0(p.level)} ${p.mu} at ${E.at(p, p.due)} (window ${E.at(p, p.window[0])} – ${E.at(p, p.window[1])})` : "–"],
+    [`Average per day`, p.avg && p.mu !== "d" ? `${n2(p.avg)} ${p.mu}` : "–"], ["Forecast date", p.forecast ? fmt(p.forecast) : "–"], ["Status", E.PM_LABEL[p.status]],
+    ["Extension", p.ext ? `to ${E.at(p, p.ext.extend_to_smr, true)} (approved)` : p.pend ? `to ${E.at(p, p.pend.extend_to_smr, true)} – awaiting approval` : "–"]]
     .map(([k, v]) => h("div", { class: "kvr" }, h("span", {}, k), h("b", {}, v))));
   const can = M.canEdit("E2") || M.canEdit("E3");
   const btns = [];
@@ -350,32 +350,33 @@ async function pmSheet(app, u) {
   const v = await sheet(`PM · ${u.unit_no}`, body, btns);
   if (v === "start") {
     const r = await formSheet(`Start PM · ${u.unit_no}`, [{ k: "at", label: "Unit in for PM (time)", type: "dt", req: true, dflt: () => iso(Date.now()) },
-      { k: "smr", label: `Meter at service (${p.mu})`, type: "float", req: true }, { k: "pm_level", label: `PM level (${p.mu})`, type: "float", req: true }, { k: "mechanics", label: "Mechanics" }],
+      ...(p.mu === "d" ? [] : [{ k: "smr", label: `Meter at service (${p.mu})`, type: "float", req: true }]), { k: "pm_level", label: `PM level (${p.mu === "d" ? "days" : p.mu})`, type: "float", req: true }, { k: "mechanics", label: "Mechanics" }],
     { smr: p.now, pm_level: p.level });
     if (r?.action !== "ok") return;
     const wo = await E.openWorkOrder({ unit_id: u.id, kind: "pm", priority: "P2", reported_at: r.values.at, reported_by: M.me()?.full_name || null,
-      symptom: `PM ${n0(r.values.pm_level)} ${p.mu}`, pm_level: r.values.pm_level, smr: r.values.smr, mechanics: r.values.mechanics });
+      symptom: `PM ${n0(r.values.pm_level)} ${p.mu}`, pm_level: r.values.pm_level, smr: p.mu === "d" ? p.now : r.values.smr, mechanics: r.values.mechanics });
     toast(`${u.unit_no} on PM · ${wo.wo_no}`, "good");
   }
   if (v === "ext") {
-    const r = await formSheet(`PM extension · ${u.unit_no} (F-006)`, [{ k: "extend_to_smr", label: `Extend to meter (${p.mu})`, type: "float", req: true },
-      { k: "reason", label: "Reason (parts not available, critical production need)", type: "textarea", req: true }], { extend_to_smr: Math.round(p.due + 0.15 * p.interval) },
-    { intro: h("p", { class: "muted" }, `Due at ${n0(p.due)} ${p.mu}; +10% = ${n0(p.window[1])} ${p.mu}. First extension ≤ 5% more by the EMD Superintendent; beyond that the Operations Manager. None on warranty units unless the OEM allows.`),
-      validate: (x) => (x.extend_to_smr <= p.window[1] ? ["Extension must go past the +10% limit."] : (u.warranty_until && u.warranty_until >= iso(Date.now()).slice(0, 10)) ? ["Unit is under warranty: no extension unless the OEM allows (attach OEM approval in the reason)."].filter(() => !/OEM/i.test(x.reason || "")) : []) });
+    const r = await formSheet(`PM extension · ${u.unit_no} (F-006)`, [{ k: "extend_to_smr", label: p.mu === "d" ? "Extend the PM due date by (days)" : `Extend to meter (${p.mu})`, type: "float", req: true },
+      { k: "reason", label: "Reason (parts not available, critical production need)", type: "textarea", req: true }], { extend_to_smr: p.mu === "d" ? Math.round(0.15 * p.interval) : Math.round(p.due + 0.15 * p.interval) },
+    { intro: h("p", { class: "muted" }, `Due ${p.mu === "d" ? "on" : "at"} ${E.at(p, p.due, true)}; +10% = ${E.at(p, p.window[1], true)}. First extension ≤ 5% more by the EMD Superintendent; beyond that the Operations Manager. None on warranty units unless the OEM allows.`),
+      validate: (x) => ((p.mu === "d" ? p.due + x.extend_to_smr : x.extend_to_smr) <= p.window[1] ? ["Extension must go past the +10% limit."] : (u.warranty_until && u.warranty_until >= iso(Date.now()).slice(0, 10)) ? ["Unit is under warranty: no extension unless the OEM allows (attach OEM approval in the reason)."].filter(() => !/OEM/i.test(x.reason || "")) : []) });
     if (r?.action !== "ok") return;
-    const pctOver = ((r.values.extend_to_smr - p.due) / p.interval) * 100 - 10;
-    await M.save("pm_extension", { unit_id: u.id, due_smr: p.due, extend_to_smr: r.values.extend_to_smr, pct: Math.round(pctOver * 10) / 10, reason: r.values.reason });
+    const to = p.mu === "d" ? Math.round(p.due + r.values.extend_to_smr) : r.values.extend_to_smr;
+    const pctOver = ((to - p.due) / p.interval) * 100 - 10;
+    await M.save("pm_extension", { unit_id: u.id, due_smr: p.due, extend_to_smr: to, pct: Math.round(pctOver * 10) / 10, reason: r.values.reason });
     toast(`Extension requested (+${n2(pctOver)}% beyond the window)`, "good");
   }
   app.refresh(true);
 }
 function extTab(root, app) {
   const xs = S.live("pm_extension").sort((a, b) => ms(b.created_at) - ms(a.created_at));
-  root.append(h("div", { class: "list" }, xs.length ? xs.map((x) => item(`${E.unitNo(x.unit_id)} · due ${n0(x.due_smr)} → ${n0(x.extend_to_smr)} ${E.mu(S.get("equipment_unit", x.unit_id))} (+${n2(x.pct)}%)`,
+  root.append(h("div", { class: "list" }, xs.length ? xs.map((x) => item(`${E.unitNo(x.unit_id)} · due ${n0(x.due_smr)} → ${E.at({ mu: E.mu(S.get("equipment_unit", x.unit_id)) }, x.extend_to_smr, true)} (+${n2(x.pct)}%)`,
     [x.reason, x.approved_at ? `approved ${fmt(x.approved_at)} · ${userName(x.approved_by)}` : x.pct > 5 ? "needs the Operations Manager (> 5%)" : "EMD Superintendent"].filter(Boolean).join(" · "),
     x.approved_at ? chip("Approved", "f0 good") : chip("Pending", "fp"), !x.approved_at && M.canApproveIn("E3") ? async () => {
       if (x.pct > 5 && !M.isApprover()) return toast("Over 5%: the Operations Manager approves this extension", "bad");
-      if (!(await confirm("Approve PM extension", `${E.unitNo(x.unit_id)} may run to ${n0(x.extend_to_smr)} ${E.mu(S.get("equipment_unit", x.unit_id))}.`, "Approve"))) return;
+      if (!(await confirm("Approve PM extension", `${E.unitNo(x.unit_id)} may run to ${E.at({ mu: E.mu(S.get("equipment_unit", x.unit_id)) }, x.extend_to_smr, true)}.`, "Approve"))) return;
       await M.save("pm_extension", { approved_by: M.ctx.user.id, approved_at: iso(Date.now()) }, x);
       toast("Extension approved", "good"); app.refresh(true);
     } : null)) : empty("No extensions.")));
