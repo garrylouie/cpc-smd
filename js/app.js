@@ -15,7 +15,7 @@ import { fmt } from "./util.js";
 import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
 
-const VERSION = "3.3.0";
+const VERSION = "3.4.0";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
@@ -30,6 +30,7 @@ const ROUTES = {
   kpi: ["Equipment KPIs & reports", EV.kpi], efuel: ["Fuel (EMD)", EV.efuel], scm: ["SCM Dashboard", EV.scmHome], fuel: ["Fuel depot & dispensing", EV.fuel],
   hra: ["HRA Dashboard", HV.hraHome], timekeeping: ["Timekeeping", HV.timekeeping], rosters: ["Rosters", HV.rosters], otleave: ["OT & leave", HV.otleave],
   cutoff: ["Cut-off & payroll summary", HV.cutoff], agencies: ["Agencies & guards", HV.agencies],
+  appraisals: ["Performance appraisal", HV.appraisals], incentives: ["Production incentive", HV.incentives],
   env: ["Environment Dashboard", EN.envHome], rainfall: ["Rainfall record", EN.rainfall], envrep: ["Rainfall report", EN.envReports],
   mpe: ["MPE Dashboard", MPE.mpeHome], plan: ["Plan & targets", MPE.planEntry], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
@@ -44,7 +45,7 @@ const ICONS = { timekeeping: "M12 8v4l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", r
   lct: "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5", shift: "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6",
   survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
   approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
-const LABEL = { rainfall: "Rain", envrep: "Report", plan: "Plan", timekeeping: "Time", rosters: "Roster", otleave: "OT/Leave", cutoff: "Cut-off", agencies: "Agencies", fleet: "Fleet", workorders: "WOs", pm: "PM", kpi: "KPIs", efuel: "Fuel", fuel: "Fuel", tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
+const LABEL = { rainfall: "Rain", appraisals: "Appraisal", incentives: "Incentive", envrep: "Report", plan: "Plan", timekeeping: "Time", rosters: "Roster", otleave: "OT/Leave", cutoff: "Cut-off", agencies: "Agencies", fleet: "Fleet", workorders: "WOs", pm: "PM", kpi: "KPIs", efuel: "Fuel", fuel: "Fuel", tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
 const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: ["LCT / barge trips (M3)", "Trip tickets and cycle times"],
   shift: ["Shift attendance & turnover (M9/M10)", "Per shift"], survey: ["Draft survey / daily update (M2)", "Daily reports and laytime update"],
   noms: ["Nominations (M0)", "Vessels, ETA, cargo and commercial terms"] };
@@ -58,7 +59,7 @@ const SMD_ROUTES = ["home", "noms", "sof", "survey", "lct", "anchorage", "shift"
 const MPD_ROUTES = ["mpd", "lineup", "tickets", "stockyard", "production"];
 const EMD_ROUTES = ["emd", "fleet", "workorders", "pm", "kpi", "efuel"];
 const SCM_ROUTES = ["scm", "fuel"];
-const HRA_ROUTES = ["hra", "timekeeping", "rosters", "otleave", "cutoff", "agencies"];
+const HRA_ROUTES = ["hra", "timekeeping", "rosters", "otleave", "cutoff", "agencies", "appraisals", "incentives"];
 const ENV_ROUTES = ["env", "rainfall", "envrep"];
 const MPE_ROUTES = ["mpe", "plan"];
 const DEPT_HOME = { SMD: "home", MPD: "mpd", EMD: "emd", SCM: "scm", HRA: "hra", ENV: "env", MPE: "mpe" };
@@ -96,7 +97,7 @@ function navRoutes() {
     out.push("mpd", ...cand.slice(0, multi ? 2 : 3));
   } else if (["EMD", "SCM", "HRA", "ENV", "MPE"].includes(navDept)) {
     const mods = { EMD: [["fleet", ["E1"]], ["workorders", ["E2"]], ["pm", ["E3"]], ["efuel", ["E4"]], ["kpi", ["E5"]]], SCM: [["fuel", ["S1"]]],
-      HRA: [["timekeeping", ["H2"]], ["rosters", ["H1"]], ["otleave", ["H3"]], ["cutoff", ["H4"]], ["agencies", ["H5"]]],
+      HRA: [["timekeeping", ["H2"]], ["rosters", ["H1"]], ["otleave", ["H3"]], ["cutoff", ["H4"]], ["agencies", ["H5"]], ["appraisals", ["H7"]], ["incentives", ["H8"]]],
       ENV: [["rainfall", ["V1"]], ["envrep", ["V2"]]], MPE: [["plan", ["Q1"]]] }[navDept];
     const cand = [];
     for (const [r, ms_] of mods) if (ms_.some((m) => M.canEdit(m))) cand.push(r);
@@ -327,7 +328,7 @@ const DEPT_TABS = {
     ["pm", "Preventive maintenance", "E3", M.canSee("E3")], ["efuel", "Fuel accountability", "E4", M.canSee("E4")], ["kpi", "KPIs & reports", "E5", M.canSee("E5")]],
   SCM: () => [["scm", "Dashboard", "", true], ["fuel", "Fuel depot & dispensing", "S1", M.canSee("S1")]],
   HRA: () => [["hra", "Dashboard", "", true], ["timekeeping", "Timekeeping", "H2", M.canSee("H2")], ["rosters", "Rosters", "H1", M.canSee("H1")],
-    ["otleave", "OT & leave", "H3", M.canSee("H3")], ["cutoff", "Cut-off & payroll summary", "H4", M.canSee("H4")], ["agencies", "Agencies & guards", "H5", M.canSee("H5")]],
+    ["otleave", "OT & leave", "H3", M.canSee("H3")], ["cutoff", "Cut-off & payroll summary", "H4", M.canSee("H4")], ["agencies", "Agencies & guards", "H5", M.canSee("H5")], ["appraisals", "Appraisal (heads)", "H7", M.canSee("H7")], ["incentives", "Incentive", "H8", M.canSee("H8")]],
   ENV: () => [["env", "Dashboard", "", true], ["rainfall", "Rainfall record", "V1", M.canSee("V1")], ["envrep", "Rainfall report", "V2", M.canSee("V2") || M.canSee("V1")]],
   MPE: () => [["mpe", "Actual vs Plan", "Q2", true], ["plan", "Plan & targets", "Q1", M.canSee("Q1")]],
 };

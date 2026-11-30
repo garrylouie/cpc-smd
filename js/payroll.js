@@ -2,6 +2,7 @@
 // person's own computer and are never stored in the app or on the server. Incentive scheme: pending, so the incentive column is an input.
 import * as S from "./store.js";
 import * as HR from "./hra.js";
+import * as IN from "./incentive.js";
 import { loadExcelLib, deliver } from "./rwriter.js";
 
 const NAVY = "FF1F3A6E", INPUT = "FFFFF2CC", GREY = "FFEEF1F6";
@@ -33,6 +34,10 @@ export async function payrollWorkbook(d1, d2, dept = null) {
   const sub = `${d1} to ${d2} · time data from CPC-DIN · rates, incentives and deductions are typed here and stay on this computer`;
 
   const people = HR.payGroups().flatMap((k) => HR.groupRows(d1, d2, k, dept).map((r) => ({ ...r, key: k })));
+  // production incentive worked out by the app from MPD records (drivers per trip, operators per operating hour)
+  const incRows = IN.perPerson(d1, d2);
+  const incBy = new Map(incRows.map((r) => [String(r.name).trim().toLowerCase(), r.amount]));
+  const incOf = (p) => incBy.get(String(p.full_name).trim().toLowerCase()) || 0;
 
   // ---- Parameters
   const wp = wb.addWorksheet("Parameters");
@@ -56,7 +61,7 @@ export async function payrollWorkbook(d1, d2, dept = null) {
   const H = ["Key", "Pay computed by", "Name", "Dept", "Position", "Days worked", "Absent", "AWOL", "Late min", "UT min", "Hours", "ND h", "OT ordinary h", "OT rest day h", "OT special hol. h", "OT regular hol. h",
     "Rest day worked h", "Special hol. worked h", "Regular hol. worked h", "Reg. holiday not worked (days)",
     "Daily rate", "Basic pay", "Holiday / rest-day premium", "Overtime pay", "Night differential", "Regular holiday (not worked)", "Late / undertime deduction",
-    "Incentive (scheme pending)", "Other additions", "Other deductions", "Gross pay", "Net pay (before SSS / PhilHealth / Pag-IBIG / tax)", "Remarks"];
+    "Incentive (from the app)", "Other additions", "Other deductions", "Gross pay", "Net pay (before SSS / PhilHealth / Pag-IBIG / tax)", "Remarks"];
   head(ws, 4, H, [14, 20, 26, 7, 18, 8, 7, 7, 8, 8, 8, 7, 8, 8, 8, 8, 9, 9, 9, 10, 11, 12, 12, 12, 11, 12, 12, 12, 11, 11, 13, 16, 30]);
   const num = (x) => Math.round((x || 0) * 100) / 100;
   let r = 5;
@@ -72,7 +77,9 @@ export async function payrollWorkbook(d1, d2, dept = null) {
     ws.getCell(r, 25).value = { formula: `${hr}*${P(9)}*L${r}` };
     ws.getCell(r, 26).value = { formula: `T${r}*U${r}*${P(8)}` };
     ws.getCell(r, 27).value = { formula: `${hr}/60*(I${r}+J${r})` };
+    const incAmt = incOf(p);
     for (const c of [28, 29, 30]) { const cell = ws.getCell(r, c); cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: INPUT } }; cell.value = null; }
+    if (incAmt) { const cell = ws.getCell(r, 28); cell.value = incAmt; cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: GREY } }; }
     ws.getCell(r, 31).value = { formula: `V${r}+W${r}+X${r}+Y${r}+Z${r}+AB${r}+AC${r}-AA${r}` };
     ws.getCell(r, 32).value = { formula: `AE${r}-AD${r}` };
     ws.getCell(r, 33).value = [s.unapproved ? `${num(s.unapproved)} h OT not approved (not paid)` : "", s.missing.length ? `${s.missing.length} day(s) not recorded` : "", s.noOut.length ? `${s.noOut.length} missing time-out` : ""].filter(Boolean).join("; ");
@@ -125,8 +132,19 @@ export async function payrollWorkbook(d1, d2, dept = null) {
     wh.getCell(r, 1).value = x.work_date; wh.getCell(r, 2).value = x.shift; wh.getCell(r, 3).value = S.get("contractor", x.contractor_id)?.name || "";
     wh.getCell(r, 4).value = x.position; wh.getCell(r, 5).value = x.headcount; r++;
   }
+  // ---- Incentive detail
+  const wi = wb.addWorksheet("Incentive");
+  title(wi, "Production incentive", "Worked out by CPC-DIN from the trip tickets and the equipment status. Rates are held in the app (Master data → Incentive rates).");
+  head(wi, 3, ["Name", "Employee no.", "Trips", "Operating hours", "Amount (PHP)"], [28, 16, 10, 16, 16]);
+  let ir = 4;
+  for (const x of incRows) { wi.getCell(ir, 1).value = x.name; wi.getCell(ir, 2).value = x.emp_no || ""; wi.getCell(ir, 3).value = x.trips;
+    wi.getCell(ir, 4).value = num(x.hours); const c = wi.getCell(ir, 5); c.value = num(x.amount); c.numFmt = "#,##0.00"; ir++; }
+  if (incRows.length) { wi.getCell(ir, 1).value = "TOTAL"; wi.getCell(ir, 1).font = { bold: true };
+    const c = wi.getCell(ir, 5); c.value = { formula: `SUM(E4:E${ir - 1})` }; c.font = { bold: true }; c.numFmt = "#,##0.00"; }
+  else wi.getCell(4, 1).value = "No incentive earned in this period.";
   wb.views = [{ firstSheet: 0, activeTab: 2 }];
-  wb.worksheets.sort((a, b) => ["Payroll", "Rates", "Parameters", "Daily grid", "Exceptions", "Agency headcount"].indexOf(a.name) - ["Payroll", "Rates", "Parameters", "Daily grid", "Exceptions", "Agency headcount"].indexOf(b.name));
+  const ORDER = ["Payroll", "Rates", "Parameters", "Incentive", "Daily grid", "Exceptions", "Agency headcount"];
+  wb.worksheets.sort((a, b) => ORDER.indexOf(a.name) - ORDER.indexOf(b.name));
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }

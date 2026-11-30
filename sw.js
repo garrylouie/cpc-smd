@@ -1,9 +1,9 @@
 // Offline app shell: the app's own files are cached; server calls always go to the network
 // (data lives in IndexedDB, so the app works with no signal).
-const CACHE = "cpc-din-v3.3.0";
+const CACHE = "cpc-din-v3.4.0";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./css/app.css", "./js/app.js", "./js/views.js", "./js/model.js",
   "./js/sync.js", "./js/store.js", "./js/cloud.js", "./js/laytime.js", "./js/util.js", "./js/ui.js", "./js/views2.js",
-  "./js/forms.js", "./js/reports.js", "./js/alerts.js", "./js/views3.js", "./js/mpd.js", "./js/mpdviews.js", "./js/emd.js", "./js/emdviews.js", "./js/hra.js", "./js/hraviews.js", "./js/imports.js", "./js/grid.js", "./js/payroll.js", "./js/env.js", "./js/mpe.js", "./js/rwriter.js", "./lib/jspdf.umd.min.js", "./lib/jspdf.plugin.autotable.min.js",
+  "./js/forms.js", "./js/reports.js", "./js/alerts.js", "./js/views3.js", "./js/mpd.js", "./js/mpdviews.js", "./js/emd.js", "./js/emdviews.js", "./js/hra.js", "./js/hraviews.js", "./js/imports.js", "./js/grid.js", "./js/payroll.js", "./js/appraisal.js", "./js/incentive.js", "./js/env.js", "./js/mpe.js", "./js/rwriter.js", "./lib/jspdf.umd.min.js", "./lib/jspdf.plugin.autotable.min.js",
   "./lib/exceljs.min.js", "./icons/cpc_logo.png",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-512.png", "./icons/apple-touch-icon.png",
   "./icons/favicon-32.png", "./icons/chev_down.png"];

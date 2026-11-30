@@ -625,6 +625,8 @@ function attendance(root, app, ws) {
   void ws; void app;
 }
 
+/** what is typed in the turnover form but not saved yet, kept per shift so a sync or a redraw does not wipe it */
+const toDraft = new Map();
 function turnover(root, app, ws) {
   const reports = ws ? S.live("turnover_report").filter((t) => t.work_shift_id === ws.id) : [];
   const nomId = app.nomId || null;
@@ -633,16 +635,21 @@ function turnover(root, app, ws) {
   const F = [["vessel_status", "Vessel status at handover"], ["lct_status", "LCT / barge status"], ["delays_summary", "Delays & stoppages this shift"],
     ["weather_sea", "Weather & sea"], ["equipment_issues", "Equipment / vessel gear issues"], ["safety_environment", "Safety & environment"],
     ["pending_instructions", "Pending instructions for incoming shift *"], ["attendance_summary", "Attendance"]];
+  const dkey = `${shiftSel.date}|${shiftSel.code}|${nomId || ""}`;
+  const draft = toDraft.get(dkey) || {};
+  const keep = (k, el) => { el.oninput = () => { const d = toDraft.get(dkey) || {}; d[k] = el.value; toDraft.set(dkey, d); }; };
   const inputs = {};
   const body = h("div", {});
   for (const [k, l] of F) {
     const ta = h("textarea", { rows: k === "pending_instructions" ? 3 : 2, disabled: !editable });
-    ta.value = tr?.[k] || "";
+    ta.value = draft[k] !== undefined ? draft[k] : (tr?.[k] || "");
+    keep(k, ta);
     inputs[k] = ta;
     body.append(field(l, ta));
   }
-  const cs = h("input", { type: "number", inputmode: "numeric", value: tr?.cargo_this_shift_wmt ?? "", disabled: !editable });
-  const ct = h("input", { type: "number", inputmode: "numeric", value: tr?.cargo_to_date_wmt ?? "", disabled: !editable });
+  const cs = h("input", { type: "number", inputmode: "numeric", value: draft.cargo_this_shift_wmt ?? tr?.cargo_this_shift_wmt ?? "", disabled: !editable });
+  const ct = h("input", { type: "number", inputmode: "numeric", value: draft.cargo_to_date_wmt ?? tr?.cargo_to_date_wmt ?? "", disabled: !editable });
+  keep("cargo_this_shift_wmt", cs); keep("cargo_to_date_wmt", ct);
   body.append(h("div", { class: "inrow" }, field("Cargo this shift (WMT)", cs), field("Cargo to date (WMT)", ct)));
   const ack = tr?.acknowledged_by ? S.get("app_user", tr.acknowledged_by) : null;
   root.append(card(`Turnover – ${app.nom() ? app.nom().shipment_no : "port / causeway"}`,
@@ -651,9 +658,11 @@ function turnover(root, app, ws) {
     editable ? h("button", { class: "btn small", style: "margin-top:8px", onclick: async () => {
       const w = ws || await M.getOrCreateShift(shiftSel.date, shiftSel.code);
       const d = M.turnoverPrefill(w, app.nom());
-      for (const [k, v] of Object.entries(d)) { if (inputs[k] && !inputs[k].value.trim()) inputs[k].value = v ?? ""; }
-      if (d.cargo_this_shift_wmt != null && !cs.value) cs.value = d.cargo_this_shift_wmt;
-      if (d.cargo_to_date_wmt != null && !ct.value) ct.value = d.cargo_to_date_wmt;
+      const dr = toDraft.get(dkey) || {};
+      for (const [k, v] of Object.entries(d)) { if (inputs[k] && !inputs[k].value.trim()) { inputs[k].value = v ?? ""; dr[k] = inputs[k].value; } }
+      if (d.cargo_this_shift_wmt != null && !cs.value) { cs.value = d.cargo_this_shift_wmt; dr.cargo_this_shift_wmt = cs.value; }
+      if (d.cargo_to_date_wmt != null && !ct.value) { ct.value = d.cargo_to_date_wmt; dr.cargo_to_date_wmt = ct.value; }
+      toDraft.set(dkey, dr);
       toast("Filled from SOF, LCT, anchorage and attendance – check and edit");
     } }, "Fill from today's records") : null, body,
     h("div", { class: "inrow" },
@@ -664,6 +673,7 @@ function turnover(root, app, ws) {
         f.cargo_this_shift_wmt = cs.value ? Number(cs.value) : null; f.cargo_to_date_wmt = ct.value ? Number(ct.value) : null;
         if (tr) await M.save("turnover_report", f, tr);
         else await M.save("turnover_report", { ...f, work_shift_id: w.id, nomination_id: nomId, prepared_by: M.ctx.user.id, prepared_at: nowIso() });
+        toDraft.delete(dkey);
         toast("Turnover saved", "good"); app.refresh(true);
       } }, "Save turnover") : null,
       tr && !tr.acknowledged_by && M.canEdit("M10") && tr.prepared_by !== M.ctx.user.id ? h("button", { class: "btn good", onclick: async () => {

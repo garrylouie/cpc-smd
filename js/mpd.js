@@ -72,6 +72,8 @@ export const counted = (t) => t.ticket_state !== "void";
 export const arrived = (t) => ["received", "misroute"].includes(t.ticket_state);
 export const destLabel = (t) => (t.dest_kind === "pile" ? pileLabel(S.get("stock_pile", t.dest_pile_id))
   : t.dest_kind === "dump" ? (S.get("dump", t.dest_dump_id)?.name || "Dump") : t.dest_kind === "lct" ? "LCT / barge" : "");
+/** a place on a haul route, whatever kind it is */
+export const placeName = (kind, id) => (kind === "block" ? blockLabel(S.get("mine_block", id)) : kind === "pile" ? pileLabel(S.get("stock_pile", id)) : S.get("dump", id)?.name || "?");
 export const srcLabel = (t) => (t.source_kind === "pile" ? pileLabel(S.get("stock_pile", t.source_pile_id)) : blockLabel(S.get("mine_block", t.block_id)));
 
 export function bookletUse(b) {

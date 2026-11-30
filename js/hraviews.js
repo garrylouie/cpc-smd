@@ -4,10 +4,14 @@ import * as S from "./store.js";
 import * as M from "./model.js";
 import * as HR from "./hra.js";
 import * as PR from "./payroll.js";
+import * as AP from "./appraisal.js";
+import * as IN from "./incentive.js";
+import * as P from "./mpd.js";
 import { h, sheet, toast, confirm, field, select, ring, card, chip } from "./ui.js";
 import { fmt, iso, ms, n0, n2, pct, local, toInput, fromInput } from "./util.js";
 import { formSheet } from "./forms.js";
 import { openReport } from "./views2.js";
+import { KV, Col, Table, Sig } from "./reports.js";
 
 const kv = (k, v) => h("div", {}, h("span", {}, k), h("b", {}, v));
 const seg = (opts, cur, on) => h("div", { class: "seg wrap", style: "margin:6px 0 10px" }, opts.map(([k, l]) => h("button", { class: cur === k ? "on" : "", onclick: () => on(k) }, l)));
@@ -19,6 +23,42 @@ const deptOpts = () => S.all("department").sort((a, b) => (a.sort_order ?? 99) -
 const personOpts = (f = {}) => () => HR.people(f).map((p) => [p.id, `${p.full_name} · ${p.dept_code} · ${p.position}`]);
 const h1 = (x) => (x == null ? "–" : n2(x));
 const ST_KIND = (st) => (st === "present" ? "f0 good" : st === "awol" ? "bad" : st === "absent" ? "bad" : st?.startsWith("leave_") ? "fp" : "");
+
+/** headcount by division and department, for print */
+function headcountReport(hc) {
+  const rows = [];
+  for (const dv of hc.divisions) {
+    rows.push([dv.division, "", dv.cpc, dv.agency, dv.total]);
+    for (const r of dv.rows) rows.push(["", `${r.code} – ${r.name}`, r.cpc, r.agency, r.total]);
+  }
+  return { title: "Headcount by Division and Department", subtitle: `As of ${HR.today()}`, landscape: false, dept: "HR and Admin Department",
+    blocks: [Table(null, [Col("Division", 26), Col("Department", 32), Col("CPC direct", 12, "n0", "right"), Col("Agency", 10, "n0", "right"), Col("Total", 10, "n0", "right")], rows,
+      ["Site total", "", hc.cpc, hc.agency, hc.total]),
+      "People on strength on the date shown. Stevedoring and mining contractors are counted by headcount per position and are not listed here."],
+    signatories: [Sig("Prepared by", "", "HR Officer"), Sig("Approved by", "", "HR and Admin Head")], status: "draft", stem: `HRA_Headcount_${HR.today()}` };
+}
+/** one OT authorisation as a printable F-013 */
+export function otReport(o) {
+  const p = S.get("hr_person", o.person_id);
+  const kvs = [["OT no.", o.ot_no || "—", ""], ["Name", p?.full_name || "?", ""], ["Department", HR.deptName(p?.dept_code), ""], ["Position", p?.position || "", ""],
+    ["Date", o.date_from === o.date_to ? o.date_from : `${o.date_from} to ${o.date_to}`, ""], ["Shift", HR.SHIFTS[o.shift]?.label || o.shift || "", ""],
+    ["OT period", `${o.time_from || "—"} to ${o.time_to || "—"}`, ""], ["Total OT time", `${n2((o.hours_per_day || 0) * HR.dates(o.date_from, o.date_to).length)} h (${n2(o.hours_per_day)} h/day)`, ""],
+    ["Activity", o.activity || o.reason || "", ""], ["Emergency OT", o.emergency ? "Yes – verbal approval, documented the next working day" : "No", ""]];
+  return { title: "Overtime Authorization", subtitle: `CPC-DIN-HRA-F-013 · ${o.date_from}`, landscape: false, dept: "HR and Admin Department",
+    blocks: [KV(null, kvs), "Only overtime approved before it is worked is paid as overtime (SOP-003 §6.4.1). No employee shall work more than 12 hours in a shift or two consecutive shifts, and each shall have at least 10 hours of rest between shifts (§6.1.4)."],
+    signatories: [Sig("Filed by", o.filed_by || "", "Department Head"), Sig("Approved by", o.div_approved_by || "", "Division Manager"), Sig("Approved by", o.rmm_approved_by || "", "Resident Mine Manager")],
+    status: o.ot_state === "approved" ? "approved" : "draft", stem: `HRA_F013_OT_${o.date_from}_${(p?.full_name || "").replace(/\W+/g, "_")}` };
+}
+/** leave that the roster does not cover, split into paid and unpaid */
+function unrosteredReport(d1, d2, xs) {
+  const rows = xs.map((x) => [x.p.full_name, x.p.dept_code, HR.LEAVE_TYPES.find((t) => t[0] === x.leave.leave_type)?.[1] || x.leave.leave_type,
+    `${x.from} to ${x.to}`, x.days, x.statutory ? "Statutory" : x.paid ? "Company credit" : "Unpaid", x.unpaidDays]);
+  return { title: "Leave Outside the Roster", subtitle: `${d1} to ${d2}`, landscape: true, dept: "HR and Admin Department",
+    blocks: [Table(null, [Col("Name", 26), Col("Dept", 8), Col("Leave type", 26), Col("Dates", 22), Col("Working days", 12, "n0", "right"), Col("Basis", 16), Col("Unpaid days", 11, "n0", "right")], rows,
+      ["Total", "", "", "", rows.reduce((a, b) => a + b[4], 0), "", rows.reduce((a, b) => a + b[6], 0)]),
+      "Only days the person was rostered to work are counted. Statutory leave is paid as the law requires; other leave is paid from earned credits and the excess is unpaid."],
+    signatories: [Sig("Prepared by", "", "HR Officer"), Sig("Approved by", "", "HR and Admin Head")], status: "draft", stem: `HRA_UnrosteredLeave_${d1}_${d2}` };
+}
 
 // ------------------------------------------------------------------ dashboard
 export function hraHome(root, app) {
@@ -35,13 +75,17 @@ export function hraHome(root, app) {
   M.canEdit("H2") ? h("button", { class: "btn small", style: "margin-top:8px", onclick: () => app.go("timekeeping") }, "Timekeeping ›") : null);
   c1.classList.add("span-all");
   root.append(c1);
-  // headcount by department and employer
-  const all = HR.people();
-  const depts = [...new Set(all.map((p) => p.dept_code))].sort();
-  const grp = (p) => (!p.employer_id ? "cpc" : HR.isGuard(p) ? "guard" : HR.HEADCOUNT_TYPES.includes(HR.employer(p)?.contractor_type) ? "hc" : "agency");
-  root.append(card("Headcount (active)", depts.length ? h("table", { class: "access cyc" }, h("tr", {}, ...["Department", "CPC", "Agency", "Guards", "Total"].map((t) => h("th", {}, t))),
-    depts.map((dc) => { const xs = all.filter((p) => p.dept_code === dc); const k = (g) => String(xs.filter((p) => grp(p) === g).length);
-      return h("tr", {}, h("td", {}, HR.deptName(dc)), h("td", {}, k("cpc")), h("td", {}, k("agency")), h("td", {}, k("guard")), h("td", {}, h("b", {}, String(xs.length)))); })) : empty("No people enrolled yet: Master data → People.")));
+  // headcount by division and department (item 1)
+  const hc = HR.headcount();
+  const hcTable = h("table", { class: "access cyc" }, h("tr", {}, ...["Division / department", "CPC direct", "Agency", "Total"].map((t) => h("th", {}, t))),
+    hc.divisions.flatMap((dv) => [
+      h("tr", { class: "divrow" }, h("td", {}, h("b", {}, dv.division)), h("td", {}, h("b", {}, String(dv.cpc))), h("td", {}, h("b", {}, String(dv.agency))), h("td", {}, h("b", {}, String(dv.total)))),
+      ...dv.rows.map((r) => h("tr", {}, h("td", { style: "padding-left:18px" }, `${r.code} – ${r.name}`), h("td", {}, String(r.cpc)), h("td", {}, String(r.agency)), h("td", {}, String(r.total)))),
+    ]),
+    h("tr", { class: "divrow" }, h("td", {}, h("b", {}, "SITE TOTAL")), h("td", {}, h("b", {}, String(hc.cpc))), h("td", {}, h("b", {}, String(hc.agency))), h("td", {}, h("b", {}, String(hc.total)))));
+  root.append(card("Headcount by division and department", hc.total ? hcTable : empty("No people enrolled yet."),
+    h("p", { class: "muted" }, "People on strength today: hired on or before today and not separated. Stevedoring and mining contractors are counted by headcount under Agencies, not here."),
+    hc.total ? h("button", { class: "btn small", onclick: () => openReport(headcountReport(hc)) }, "Headcount report (PDF / Excel)") : null));
   // cut-off
   const [p0, p1] = HR.periodOf(d), prev = HR.periodOf(HR.addDays(p0, -1));
   const pc = HR.cutoffRow(prev[0]);
@@ -216,13 +260,19 @@ async function fillSheet(app, p, ds, setCell, redraw) {
 let olTab = "ot";
 export function otleave(root, app) {
   if (!M.inDept("HRA")) return notIn(root);
-  root.append(seg([["ot", "OT authorisations (F-013)"], ["leave", "Leave (F-014)"], ["bal", "Leave balances"]], olTab, (k) => { olTab = k; app.refresh(); }));
+  root.append(seg([["ot", "OT authorisations (F-013)"], ["leave", "Leave (F-014)"], ["bal", "Leave balances"], ["unros", "Leave outside the roster"]], olTab, (k) => { olTab = k; app.refresh(); }));
   const ed = M.canEdit("H3");
   const pn = (id) => S.get("hr_person", id)?.full_name || "?";
   if (olTab === "ot") {
     const xs = S.live("hr_ot").sort((a, b) => b.date_from.localeCompare(a.date_from));
-    root.append(h("div", { class: "list" }, xs.length ? xs.map((o) => item(`${pn(o.person_id)} · ${o.hours_per_day} h/day`, [`${o.date_from}${o.date_to !== o.date_from ? ` – ${o.date_to}` : ""}`,
-      o.reason, `approved by ${o.approved_by_name}`, o.emergency ? "emergency (verbal, documented next day)" : null].filter(Boolean).join(" · "), null, ed ? () => otSheet(app, o) : null)) : empty("No OT authorisations.")));
+    const ST = { draft: ["Draft", ""], filed: ["Filed – awaiting Division Manager", "fp"], div_approved: ["Division Manager approved – awaiting RMM", "fp"], approved: ["Approved", "f0 good"], rejected: ["Rejected", "bad"] };
+    root.append(h("div", { class: "list" }, xs.length ? xs.map((o) => {
+      const [lbl, kind] = ST[o.ot_state] || ST.draft;
+      return item(`${pn(o.person_id)} · ${n2(o.hours_per_day)} h/day`,
+        [`${o.date_from}${o.date_to !== o.date_from ? ` – ${o.date_to}` : ""}`, HR.SHIFTS[o.shift]?.label || o.shift, o.time_from && o.time_to ? `${o.time_from}–${o.time_to}` : null,
+          o.activity || o.reason, o.emergency ? "emergency (verbal, documented next day)" : null].filter(Boolean).join(" · "),
+        chip(lbl, kind), () => otSheet(app, o));
+    }) : empty("No OT authorisation filed.")));
     if (ed) root.append(h("button", { class: "fab", "aria-label": "New OT authorisation", onclick: () => otSheet(app, null) }, "+"));
   } else if (olTab === "leave") {
     const xs = S.live("hr_leave").sort((a, b) => b.date_from.localeCompare(a.date_from));
@@ -230,26 +280,75 @@ export function otleave(root, app) {
       [`${l.date_from} – ${l.date_to} (${l.days} day${l.days === 1 ? "" : "s"})`, l.approved_by_name ? `approved by ${l.approved_by_name}` : "not approved", l.reason].filter(Boolean).join(" · "),
       l.leave_type === "sl" && l.days > 2 && !l.med_cert ? chip("Med. cert. needed", "bad") : null, ed ? () => leaveSheet(app, l) : null)) : empty("No leave filed.")));
     if (ed) root.append(h("button", { class: "fab", "aria-label": "File leave", onclick: () => leaveSheet(app, null) }, "+"));
-  } else {
+  } else if (olTab === "bal") {
     const y = Number(HR.today().slice(0, 4));
-    const types = ["sil", "vl", "sl"];
-    root.append(card(`Leave balances ${y}`, h("table", { class: "access cyc" }, h("tr", {}, h("th", {}, "Name"), ...types.map((t) => h("th", {}, `${t.toUpperCase()} credit / used / left`))),
-      HR.people().filter((p) => !p.employer_id).map((p) => h("tr", { class: M.canEdit("HM") ? "tap" : "", onclick: M.canEdit("HM") ? () => creditSheet(app, p, y) : null }, h("td", {}, p.full_name),
-        ...types.map((t) => { const c = HR.leaveCredit(p.id, y, t), u = HR.leaveUsed(p.id, y, t); return h("td", {}, `${n2(c)} / ${n2(u)} / `, h("b", { class: c - u < 0 ? "bad" : "" }, n2(c - u))); })))),
-    h("p", { class: "muted" }, "CPC direct hires. SIL 5 days a year after 1 year of service (Labor Code Art. 95); VL / SL per Head Office policy. PGR workers per PGR policy. Tap a name to set credits.")));
+    const ps = HR.people().filter((p) => !p.employer_id);
+    root.append(card(`Leave credits ${y}`, ps.length ? h("div", { style: "overflow:auto" }, h("table", { class: "access cyc" },
+      h("tr", {}, ...["Name", "Dept", "Tour", "Type", "Earned", "Used", "Left", "How it was earned"].map((t) => h("th", {}, t))),
+      ps.flatMap((p) => { const rows = HR.creditBalance(p, y);
+        return rows.length ? rows.map((b, i) => h("tr", { class: M.canEdit("HM") ? "tap" : "", onclick: M.canEdit("HM") ? () => creditSheet(app, p, y) : null },
+          h("td", {}, i ? "" : p.full_name), h("td", {}, i ? "" : p.dept_code), h("td", {}, i ? "" : (HR.tourScheme(p.tour_scheme)?.code || "—")),
+          h("td", {}, b.label), h("td", {}, n2(b.earned)), h("td", {}, n2(b.used)), h("td", {}, h("b", { class: b.left < 0 ? "bad" : "" }, n2(b.left))), h("td", { class: "muted" }, b.note)))
+          : [h("tr", {}, h("td", {}, p.full_name), h("td", {}, p.dept_code), h("td", {}, HR.tourScheme(p.tour_scheme)?.code || "—"), h("td", { colspan: 5, class: "muted" }, "nothing earned yet"))]; }))) : empty("No CPC direct hires enrolled."),
+    h("p", { class: "muted" }, "Earned from attendance: a completed tour (days actually worked) earns the roster-break days of the scheme; SIL and VL come from the enrolled leave rules once the service is in. Tap a row to key a manual adjustment. Set the schemes and rules in Master data.")));
+  } else {
+    const [d1, d2] = HR.periodOf(HR.today());
+    const m0 = `${HR.today().slice(0, 7)}-01`;
+    const xs = HR.unrosteredLeave(m0, d2);
+    const unpaid = xs.reduce((a, b) => a + b.unpaidDays, 0);
+    root.append(card("Leave outside the roster", h("div", { class: "kv kpis" }, kv("Leave spells this month", String(xs.length)),
+      kv("Working days on leave", String(xs.reduce((a, b) => a + b.days, 0))), kv("Unpaid days", h("span", { class: unpaid ? "bad" : "good" }, String(unpaid)))),
+    h("p", { class: "muted", style: "margin-top:6px" }, "Only days the person was rostered to work. Statutory leave is paid as the law requires; other leave draws on earned credits and anything beyond them is unpaid."),
+    xs.length ? h("button", { class: "btn", style: "margin-top:8px", onclick: () => openReport(unrosteredReport(m0, d2, xs)) }, "Report (PDF / Excel)") : null));
+    root.append(h("div", { class: "list" }, xs.length ? xs.map((x) => item(`${x.p.full_name} · ${HR.LEAVE_TYPES.find((t) => t[0] === x.leave.leave_type)?.[1] || x.leave.leave_type}`,
+      [`${x.from} – ${x.to}`, `${x.days} working day(s)`, x.leave.ref_no ? `F-014 ${x.leave.ref_no}` : null].filter(Boolean).join(" · "),
+      chip(x.statutory ? "Paid (law)" : x.unpaidDays ? `${n2(x.unpaidDays)} unpaid` : "Paid (credits)", x.statutory ? "f0 good" : x.unpaidDays ? "bad" : "fp"),
+      M.canEdit("H3") ? () => leaveSheet(app, x.leave) : null)) : empty("No leave outside the roster this month.")));
   }
 }
 async function otSheet(app, o) {
-  const res = await formSheet(o ? "OT authorisation" : "New OT authorisation (F-013)", [{ k: "person_id", label: "Person", type: "choice", req: true, opts: personOpts() },
-    { k: "date_from", label: "From", type: "date", req: true, dflt: HR.today() }, { k: "date_to", label: "To", type: "date", req: true, dflt: HR.today() },
-    { k: "hours_per_day", label: "Approved OT hours per day", type: "float", req: true, hint: "A 12-h shift with a 1-h meal break is 3 h beyond 8" },
-    { k: "reason", label: "Reason", type: "textarea", req: true }, { k: "approved_by_name", label: "Approved by (Department Head)", req: true },
-    { k: "approved_on", label: "Approved on", type: "date", req: true, dflt: HR.today() }, { k: "emergency", label: "Emergency OT (verbal, documented next working day)", type: "bool", dflt: false }], o || {},
-  { validate: (x) => { const e = []; if (x.date_to < x.date_from) e.push("To is before From."); if (!(x.hours_per_day > 0 && x.hours_per_day <= 4)) e.push("OT per day must be more than 0 and at most 4 h (12-h shift limit)."); if (!x.emergency && x.approved_on > x.date_from) e.push("OT is approved before it is worked; tick Emergency if it was verbal."); return e; } });
-  if (res?.action !== "ok") return;
-  const r = o ? await M.save("hr_ot", res.values, o) : await M.save("hr_ot", res.values);
+  const canDiv = M.isApprover() || M.canManage();                       // Division Manager / RMM / Admin
+  const canRmm = M.canManage() || M.me()?.role === "rm";
+  const st = o?.ot_state || "draft";
+  const acts = [];
+  if (o) acts.push({ label: "Print F-013", value: "print" });
+  if (o && st === "draft" && M.canEdit("H3")) acts.push({ label: "File it", value: "file" });
+  if (o && st === "filed" && canDiv) acts.push({ label: "Approve (Division Manager)", value: "div", kind: "good" });
+  if (o && st === "div_approved" && canRmm) acts.push({ label: "Approve (RMM)", value: "rmm", kind: "good" });
+  if (o && ["filed", "div_approved"].includes(st) && (canDiv || canRmm)) acts.push({ label: "Reject", value: "rej", kind: "danger" });
+  const res = await formSheet(o ? `OT authorisation · ${({ draft: "Draft", filed: "Awaiting Division Manager", div_approved: "Awaiting RMM", approved: "Approved", rejected: "Rejected" })[st]}` : "New OT authorisation (F-013)",
+    [{ k: "person_id", label: "Person", type: "choice", req: true, opts: personOpts() },
+      { k: "date_from", label: "Date (from)", type: "date", req: true, dflt: HR.today() }, { k: "date_to", label: "Date (to)", type: "date", req: true, dflt: HR.today() },
+      { k: "shift", label: "Shift", type: "choice", req: true, opts: [["day", "Day 07–19"], ["night", "Night 19–07"], ["office", "Office 07–16"]], dflt: "day" },
+      { k: "time_from", label: "OT period from (HH:MM)", req: true, ph: "19:00" }, { k: "time_to", label: "OT period to (HH:MM)", req: true, ph: "22:00" },
+      { k: "hours_per_day", label: "Total OT time per day (hours)", type: "float", req: true, hint: "A 12-h shift with a 1-h meal break is 3 h beyond 8" },
+      { k: "activity", label: "Activity", type: "textarea", req: true, hint: "What the overtime is for" },
+      { k: "filed_by", label: "Filed by (Department Head)", req: true }, { k: "filed_on", label: "Filed on", type: "date", req: true, dflt: HR.today() },
+      { k: "emergency", label: "Emergency OT (verbal, documented the next working day)", type: "bool", dflt: false },
+      { k: "ot_no", label: "OT no. (hard copy)", section: "Approval" },
+      { k: "div_approved_by", label: "Division Manager" }, { k: "div_approved_on", label: "Approved on", type: "date" },
+      { k: "rmm_approved_by", label: "Resident Mine Manager" }, { k: "rmm_approved_on", label: "Approved on", type: "date" }], o || {},
+    { readOnly: !M.canEdit("H3") && !canDiv, extra: acts,
+      validate: (x) => {
+        const e = [];
+        if (x.date_to < x.date_from) e.push("To is before From.");
+        if (!(x.hours_per_day > 0 && x.hours_per_day <= 4)) e.push("OT per day must be more than 0 and at most 4 h (12-h shift limit, SOP-003 §6.1.4).");
+        for (const k of ["time_from", "time_to"]) if (x[k] && !/^([01]\d|2[0-3]):[0-5]\d$/.test(x[k])) e.push(`${k === "time_from" ? "From" : "To"} must be HH:MM.`);
+        return e;
+      } });
+  if (!res) return;
+  if (res.action === "print") return openReport(otReport(o));
+  const now = HR.today(), me = M.me()?.full_name || "";
+  const patch = res.action === "file" ? { ot_state: "filed" }
+    : res.action === "div" ? { ot_state: "div_approved", div_approved_by: o.div_approved_by || me, div_approved_on: o.div_approved_on || now }
+    : res.action === "rmm" ? { ot_state: "approved", rmm_approved_by: o.rmm_approved_by || me, rmm_approved_on: o.rmm_approved_on || now, approved_by_name: o.div_approved_by || me, approved_on: now }
+    : res.action === "rej" ? { ot_state: "rejected" } : null;
+  if (!patch && res.action !== "ok") return;
+  const r = o ? await M.save("hr_ot", { ...(res.action === "ok" ? res.values : {}), ...(patch || {}) }, o)
+    : await M.save("hr_ot", { ...res.values, ot_state: "filed" });
   await recompute(r.person_id, r.date_from, r.date_to);
-  toast("OT authorisation saved", "good"); app.refresh(true);
+  toast(patch ? "OT authorisation updated" : "OT authorisation saved", "good");
+  app.refresh(true);
 }
 /** OT approval changed: recompute the time records it covers */
 async function recompute(pid, d1, d2) {
@@ -259,34 +358,44 @@ async function recompute(pid, d1, d2) {
 async function leaveSheet(app, l) {
   const res = await formSheet(l ? "Leave" : "File leave (F-014)", [{ k: "person_id", label: "Person", type: "choice", req: true, opts: personOpts() },
     { k: "leave_type", label: "Leave type", type: "choice", req: true, opts: HR.LEAVE_TYPES, dflt: "vl" }, { k: "date_from", label: "From", type: "date", req: true },
-    { k: "date_to", label: "To", type: "date", req: true }, { k: "reason", label: "Reason", type: "textarea" }, { k: "approved_by_name", label: "Approved by (Department Head)", req: true },
-    { k: "med_cert", label: "Medical certificate submitted", type: "bool", dflt: false }], l || {},
+    { k: "date_to", label: "To", type: "date", req: true }, { k: "reason", label: "Reason", type: "textarea" },
+    { k: "ref_no", label: "F-014 reference no. (hard copy)", section: "From the signed hard copy" },
+    { k: "approved_by_name", label: "Approved by (Department Head)", req: true }, { k: "approved_on", label: "Approved on", type: "date" },
+    { k: "filed_on", label: "Filed on", type: "date" }, { k: "med_cert", label: "Medical certificate submitted", type: "bool", dflt: false }], l || {},
   { validate: (x) => {
     const e = [];
     if (x.date_to < x.date_from) e.push("To is before From.");
     const p = S.get("hr_person", x.person_id);
     const days = p ? HR.dates(x.date_from, x.date_to).filter((d) => HR.rosterCode(p, d) !== "R").length : 0;
     if (x.leave_type === "sl" && days > 2 && !x.med_cert) e.push("Sick leave of more than 2 days needs a medical certificate (SOP-003 §6.5.1).");
-    if (p && !p.employer_id && ["sil", "vl", "sl"].includes(x.leave_type)) {
-      const y = Number(x.date_from.slice(0, 4)), cr = HR.leaveCredit(p.id, y, x.leave_type);
-      const used = HR.leaveUsed(p.id, y, x.leave_type) - (l && l.leave_type === x.leave_type ? l.days : 0);
-      if (cr && used + days > cr) e.push(`Exceeds the ${x.leave_type.toUpperCase()} balance (${n2(cr - used)} day(s) left).`);
+    if (p && !p.employer_id) {
+      const y = Number(x.date_from.slice(0, 4));
+      const b = HR.creditBalance(p, y).find((r) => r.type === x.leave_type);
+      if (b && b.earned > 0) {
+        const used = b.used - (l && l.leave_type === x.leave_type ? l.days : 0);
+        if (used + days > b.earned) e.push(`Exceeds the ${b.label} balance (${n2(b.earned - used)} day(s) left). File it as unpaid if that is intended.`);
+      }
     }
     if (HR.dates(x.date_from, x.date_to).some((d) => HR.isLocked(d))) e.push("Part of the leave falls in an approved (locked) cut-off.");
     return e;
   } });
   if (res?.action !== "ok") return;
-  await HR.saveLeave(res.values, l);
-  toast("Leave filed – attendance marked", "good"); app.refresh(true);
+  await HR.saveLeave({ ...res.values, entered_by: l?.entered_by || M.me()?.full_name || null }, l);
+  toast("Leave recorded – attendance marked", "good"); app.refresh(true);
 }
 async function creditSheet(app, p, y) {
+  const types = ["break", ...HR.leaveRules().map((r) => r.leave_type), "sl"].filter((t, i, a) => a.indexOf(t) === i);
+  const lbl = (t) => (t === "break" ? "Roster break" : HR.LEAVE_TYPES.find((x) => x[0] === t)?.[1] || t.toUpperCase());
   const cur = (t) => S.live("hr_leave_credit").find((c) => c.person_id === p.id && c.year === y && c.leave_type === t);
-  const res = await formSheet(`Leave credits ${y} · ${p.full_name}`, ["sil", "vl", "sl"].map((t) => ({ k: t, label: `${t.toUpperCase()} days`, type: "float" })),
-    Object.fromEntries(["sil", "vl", "sl"].map((t) => [t, cur(t)?.days ?? null])));
+  const res = await formSheet(`Credit adjustment ${y} · ${p.full_name}`,
+    [...types.map((t) => ({ k: t, label: `${lbl(t)} – days to add or take off`, type: "float" })), { k: "remarks", label: "Reason for the adjustment", type: "textarea" }],
+    { ...Object.fromEntries(types.map((t) => [t, cur(t)?.days ?? null])), remarks: null },
+    { hint: "What the person earns from attendance is worked out automatically. Use this only to add or take off days on top of that, e.g. a carry-over or an encashment." });
   if (res?.action !== "ok") return;
-  for (const t of ["sil", "vl", "sl"]) { const v = res.values[t]; if (v == null) continue; const c = cur(t);
-    if (c) await M.save("hr_leave_credit", { days: v }, c); else await M.save("hr_leave_credit", { person_id: p.id, year: y, leave_type: t, days: v }); }
-  toast("Credits saved", "good"); app.refresh(true);
+  for (const t of types) { const v = res.values[t]; if (v == null) continue; const c = cur(t);
+    if (c) await M.save("hr_leave_credit", { days: v, remarks: res.values.remarks }, c);
+    else await M.save("hr_leave_credit", { person_id: p.id, year: y, leave_type: t, days: v, source: "manual", remarks: res.values.remarks }); }
+  toast("Adjustment saved", "good"); app.refresh(true);
 }
 
 // ------------------------------------------------------------------ cut-off and payroll time summary (H4)
@@ -434,3 +543,116 @@ async function incSheet(app, x) {
 }
 export { tk as timekeepingView };
 void toInput; void fromInput; void field; void sheet;
+
+// ------------------------------------------------------------------ performance appraisal of heads (H7, SOP-005)
+let apTab = "due";
+export function appraisals(root, app) {
+  if (!M.inDept("HRA") && !M.canSee("H7")) return notIn(root);
+  const ed = M.canEdit("H7");
+  root.append(seg([["due", "Heads"], ["done", "Completed appraisals"]], apTab, (k) => { apTab = k; app.refresh(); }));
+  if (apTab === "done") {
+    const xs = S.live("hr_appraisal").sort((a, b) => String(b.period_to).localeCompare(String(a.period_to)));
+    root.append(h("div", { class: "list" }, xs.length ? xs.map((a) => {
+      const p = S.get("hr_person", a.person_id);
+      return item(`${p?.full_name || "?"} · ${a.period_from} to ${a.period_to}`,
+        [a.position, a.overall != null ? `${n2(a.overall)} / 5 · ${AP.BAND(a.overall)}` : "not rated", a.rater ? `rated by ${a.rater}` : null].filter(Boolean).join(" · "),
+        chip(a.ap_state === "final" ? "Final" : "Draft", a.ap_state === "final" ? "f0 good" : ""), () => apSheet(app, p, a));
+    }) : empty("No appraisal recorded yet.")));
+    return;
+  }
+  const hs = AP.heads();
+  root.append(card("Department and division heads", hs.length ? h("table", { class: "access cyc" },
+    h("tr", {}, ...["Name", "Dept", "Position", "Last appraisal", "Score", "Next due"].map((t) => h("th", {}, t))),
+    hs.map((p) => {
+      const last = AP.forPerson(p.id)[0];
+      const due = p.date_hired ? `${Number(HR.today().slice(0, 4)) + (HR.today().slice(5) >= p.date_hired.slice(5) ? 1 : 0)}-${p.date_hired.slice(5)}` : "—";
+      return h("tr", { class: ed ? "tap" : "", onclick: ed ? () => apSheet(app, p, null) : null }, h("td", {}, p.full_name), h("td", {}, p.dept_code), h("td", {}, p.position),
+        h("td", {}, last ? `${last.period_from} – ${last.period_to}` : h("span", { class: "muted" }, "none")),
+        h("td", {}, last?.overall != null ? h("b", { class: AP.needsPip(last.overall) ? "bad" : "" }, `${n2(last.overall)} / 5`) : "–"),
+        h("td", {}, due));
+    })) : empty("No heads found. A person counts as a head when the position says Manager, Superintendent, Head or OIC."),
+  h("p", { class: "muted" }, "Anniversary-based for direct hires (SOP-005 §6.4). Ratings must rest on evidence: KPI results, records and observed behaviour, not personal relationships (§6.1.4).")));
+}
+async function apSheet(app, p, a) {
+  const kpis = AP.kpisFor(p);
+  const scores = a?.scores || {};
+  const fields = [
+    { k: "period_from", label: "Period from", type: "date", req: true, dflt: a?.period_from || `${Number(HR.today().slice(0, 4)) - 1}-${HR.today().slice(5)}` },
+    { k: "period_to", label: "Period to", type: "date", req: true, dflt: a?.period_to || HR.today() },
+    { k: "position", label: "Position", dflt: a?.position || p.position },
+    ...AP.CRITERIA.map((c) => ({ k: `s_${c.k}`, label: `${c.label} (${c.w}%)`, type: "choice", req: true, opts: AP.SCALE.map(([v, l]) => [String(v), l]), hint: c.hint, section: "Rating (SOP-005 scale)" })),
+    { k: "kpi_notes", label: `KPI results · ${p.dept_code}`, type: "textarea", section: "Evidence", hint: kpis.join(" · ") },
+    { k: "strengths", label: "Strengths" }, { k: "development", label: "Development needs (feeds the training plan, SOP-006)" },
+    { k: "rater", label: "Rated by", req: true, section: "Sign-off", hint: "Division Manager for a Department Head; RMM for a Division Manager" },
+    { k: "reviewer", label: "Reviewed by" }, { k: "acknowledged_on", label: "Acknowledged by the employee on", type: "date" },
+  ];
+  const vals = { ...(a || {}), ...Object.fromEntries(AP.CRITERIA.map((c) => [`s_${c.k}`, scores[c.k] != null ? String(scores[c.k]) : null])), kpi_notes: (a?.kpis || []).join("\n") };
+  const res = await formSheet(`${a ? "Appraisal" : "New appraisal"} · ${p.full_name}`, fields, vals,
+    { readOnly: !M.canEdit("H7"), extra: [...(a ? [{ label: "Print", value: "print" }] : []), ...(a && a.ap_state !== "final" ? [{ label: "Mark final", value: "final", kind: "good" }] : [])] });
+  if (!res) return;
+  if (res.action === "print") return openReport(apReport(p, a));
+  if (res.action !== "ok" && res.action !== "final") return;
+  const sc = Object.fromEntries(AP.CRITERIA.map((c) => [c.k, Number(res.values[`s_${c.k}`]) || null]));
+  const patch = { person_id: p.id, period_from: res.values.period_from, period_to: res.values.period_to, position: res.values.position,
+    scores: sc, kpis: String(res.values.kpi_notes || "").split("\n").filter(Boolean), overall: AP.overallOf(sc),
+    strengths: res.values.strengths, development: res.values.development, rater: res.values.rater, reviewer: res.values.reviewer,
+    acknowledged_on: res.values.acknowledged_on, ap_state: res.action === "final" ? "final" : (a?.ap_state || "draft") };
+  const row = a ? await M.save("hr_appraisal", patch, a) : await M.save("hr_appraisal", patch);
+  toast(AP.needsPip(row.overall) ? "Saved – below standard: a 90-day PIP is required (SOP-005 §6.5)" : "Appraisal saved", AP.needsPip(row.overall) ? "bad" : "good");
+  app.refresh(true);
+}
+function apReport(p, a) {
+  const sc = a.scores || {};
+  const rows = AP.CRITERIA.map((c) => [c.label, `${c.w}%`, sc[c.k] ?? "", AP.SCALE.find(([v]) => v === sc[c.k])?.[1].split(" – ")[1] || ""]);
+  return { title: "Performance Appraisal – Department / Division Head", subtitle: `${p.full_name} · ${a.position || p.position} · ${a.period_from} to ${a.period_to}`,
+    landscape: false, dept: "HR and Admin Department",
+    blocks: [KV(null, [["Name", p.full_name, ""], ["Department", HR.deptName(p.dept_code), ""], ["Position", a.position || p.position, ""],
+      ["Period", `${a.period_from} to ${a.period_to}`, ""], ["Overall", a.overall != null ? `${n2(a.overall)} / 5 – ${AP.BAND(a.overall)}` : "not rated", ""]]),
+      Table("Rating", [Col("Criterion", 38), Col("Weight", 10, "text", "right"), Col("Score", 10, "text", "right"), Col("Band", 22)], rows),
+      Table("KPI results", [Col("Evidence", 80)], (a.kpis || []).map((x) => [x])),
+      `Strengths: ${a.strengths || "—"}`, `Development needs: ${a.development || "—"}`,
+      AP.needsPip(a.overall) ? "Below standard: a 90-day Performance Improvement Plan is required on CPC-DIN-HRA-F-023 (SOP-005 §6.5)." : "",
+      "Ratings rest on evidence — KPI results, records and observed behaviour — not on personal relationships (SOP-005 §6.1.4)."].filter(Boolean),
+    signatories: [Sig("Rated by", a.rater || "", "Division Manager / RMM"), Sig("Reviewed by", a.reviewer || "", "Reviewer"), Sig("Acknowledged by", p.full_name, a.position || p.position)],
+    status: a.ap_state === "final" ? "approved" : "draft", stem: `HRA_Appraisal_${p.full_name.replace(/\W+/g, "_")}_${a.period_to}` };
+}
+
+// ------------------------------------------------------------------ incentive (H8, rates restricted)
+const inc = { start: null };
+export function incentives(root, app) {
+  if (!M.canSee("H8")) return root.append(card(null, h("div", { class: "muted" }, "Incentive rates are restricted to the HR and Admin Head, the Operations Manager and the Resident Mine Manager.")));
+  const ps = HR.periods(6);
+  inc.start = inc.start && ps.some((p) => p[0] === inc.start) ? inc.start : ps[0][0];   // the period running now
+  const [d1, d2] = ps.find((p) => p[0] === inc.start);
+  const sel = select(ps.map((p) => [p[0], `${p[0]} – ${p[1]}`]), inc.start);
+  sel.onchange = () => { inc.start = sel.value; app.refresh(); };
+  root.append(h("div", { class: "inrow shiftbar span-all" }, sel));
+  const dr = IN.driverRows(d1, d2), op = IN.operatorRows(d1, d2), pp = IN.perPerson(d1, d2);
+  const noRate = !S.live("incentive_rate").filter((r) => r.active !== false).length;
+  root.append(card(`Production incentive · ${d1} to ${d2}`, h("div", { class: "kv kpis" },
+    kv("People", String(pp.length)), kv("Driver trips", String(dr.reduce((a, b) => a + b.long + b.short, 0))),
+    kv("Operator hours", n2(op.reduce((a, b) => a + b.hours, 0))), kv("Total", `₱ ${n2(IN.totalFor(d1, d2))}`)),
+  noRate ? h("div", { class: "muted bad", style: "margin-top:6px" }, "No incentive rate enrolled yet: Master data → Incentive rates.") : null,
+  h("p", { class: "muted", style: "margin-top:6px" }, `Drivers are paid per counted trip, long haul at ${IN.LONG_KM} km and over. Operators are paid on operating hours from the equipment status, at the rate for the equipment type and the task on the line-up. Enrol the haul routes under Master data so each trip gets a distance.`),
+  pp.length ? h("button", { class: "btn", style: "margin-top:8px", onclick: () => openReport(incReport(d1, d2, dr, op, pp)) }, "Incentive report (PDF / Excel)") : null));
+  const unr = dr.reduce((a, b) => a + b.unrated, 0);
+  if (unr) root.append(card(null, h("div", { class: "muted bad" }, `${unr} trip(s) could not be rated: the haul route is not enrolled, or there is no rate for its class. They are left out of the total.`)));
+  root.append(card("Drivers", dr.length ? h("table", { class: "access cyc" }, h("tr", {}, ...["Driver", "Long haul", "Short haul", "Unrated", "Amount"].map((t) => h("th", {}, t))),
+    dr.map((r) => h("tr", {}, h("td", {}, r.name), h("td", {}, String(r.long)), h("td", {}, String(r.short)),
+      h("td", {}, r.unrated ? h("span", { class: "bad" }, String(r.unrated)) : "0"), h("td", {}, h("b", {}, n2(r.amount)))))) : empty("No trips with a driver named in this period.")));
+  root.append(card("Operators", op.length ? h("table", { class: "access cyc" }, h("tr", {}, ...["Operator", "Equipment", "Task", "Operating hours", "Amount"].map((t) => h("th", {}, t))),
+    op.map((r) => h("tr", {}, h("td", {}, r.name), h("td", {}, P.EQUIP_TYPES.find((t) => t[0] === r.equip_type)?.[1] || r.equip_type), h("td", {}, r.task),
+      h("td", {}, n2(r.hours)), h("td", {}, r.rated ? h("b", {}, n2(r.amount)) : h("span", { class: "bad" }, "no rate"))))) : empty("No operating hours on the line-ups in this period.")));
+}
+function incReport(d1, d2, dr, op, pp) {
+  return { title: "Production Incentive", subtitle: `${d1} to ${d2}`, landscape: true, dept: "HR and Admin Department",
+    blocks: [Table("Per person", [Col("Name", 28), Col("Employee no.", 14), Col("Trips", 10, "n0", "right"), Col("Operating hours", 14, "n1", "right"), Col("Amount (PHP)", 14, "n2", "right")],
+      pp.map((r) => [r.name, r.emp_no || "", r.trips, r.hours, r.amount]), ["Total", "", pp.reduce((a, b) => a + b.trips, 0), pp.reduce((a, b) => a + b.hours, 0), pp.reduce((a, b) => a + b.amount, 0)]),
+      Table("Drivers, by haul class", [Col("Driver", 28), Col("Long haul trips", 14, "n0", "right"), Col("Short haul trips", 14, "n0", "right"), Col("Unrated trips", 12, "n0", "right"), Col("Amount (PHP)", 14, "n2", "right")],
+        dr.map((r) => [r.name, r.long, r.short, r.unrated, r.amount])),
+      Table("Operators, by equipment and task", [Col("Operator", 24), Col("Equipment", 18), Col("Task", 18), Col("Operating hours", 14, "n1", "right"), Col("Amount (PHP)", 14, "n2", "right")],
+        op.map((r) => [r.name, P.EQUIP_TYPES.find((t) => t[0] === r.equip_type)?.[1] || r.equip_type, r.task, r.hours, r.amount])),
+      `Drivers: one payment per counted trip, long haul at ${IN.LONG_KM} km and over, from the enrolled haul route. Operators: operating hours from the equipment status, at the rate for the equipment type and the task on the shift line-up. Rates are held in the app and visible only to the HR and Admin Head, the Operations Manager and the Resident Mine Manager.`],
+    signatories: [Sig("Prepared by", "", "HR Officer"), Sig("Checked by", "", "HR and Admin Head"), Sig("Approved by", "", "Operations Manager")],
+    status: "draft", stem: `HRA_Incentive_${d1}_${d2}` };
+}

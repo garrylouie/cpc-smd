@@ -20,7 +20,7 @@ export function toast(msg, kind = "") {
   const t = h("div", { class: `toast ${kind}` }, msg);
   document.body.append(t);
   setTimeout(() => t.classList.add("show"), 10);
-  setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, 3200);
+  setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, 6000);   // long enough to read on a bright screen
 }
 
 /** bottom sheet; buttons: [{label, kind, value}] -> resolves with value (or null when closed) */

@@ -388,13 +388,16 @@ const MASTER = {
       hint: "PGR workers: the manpower agency; guards: the security agency" },
     { k: "location", label: "Work location", type: "choice", opts: HR.LOCATIONS }, { k: "biometric_id", label: "Biometric ID" },
     { k: "roster_default", label: "Default roster", type: "choice", opts: HR.ROSTER_CODES.filter((c) => ["D", "N", "O"].includes(c[0])), hint: "Used when no monthly roster is set; Office rests on Sundays" },
+    { k: "tour_scheme", label: "Tour scheme", type: "choice", opts: () => HR.tourSchemes().map((t) => [t.code, t.name]), hint: "CPC staff on a 42-day tour. Leave blank for a plain weekly roster" },
+    { k: "tour_start", label: "Tour started on", type: "date", hint: "First day on site of the current tour: the pattern is counted from here" },
     { k: "date_hired", label: "Date hired / deployed", type: "date" }, { k: "separated_on", label: "Separated on", type: "date" },
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => (a.dept_code || "").localeCompare(b.dept_code || "") || a.full_name.localeCompare(b.full_name), title: (p) => p.full_name,
     sub: (p) => [p.emp_no, `${p.dept_code} · ${p.position}`, HR.employerName(p), HR.LOCATIONS.find((l) => l[0] === p.location)?.[1]].filter(Boolean).join(" · "),
     validate: (x, row) => (x.emp_no && S.live("hr_person").some((o) => o.emp_no === x.emp_no && (!row || o.id !== row.id)) ? [`ID no. ${x.emp_no} is already enrolled.`] : []) },
   hr_holiday: { dept: "HRA", mod: "HM", label: "Holidays", fields: [{ k: "hol_date", label: "Date", type: "date", req: true }, { k: "name", label: "Holiday", req: true },
-    { k: "kind", label: "Kind", type: "choice", req: true, opts: [["regular", "Regular holiday"], ["special", "Special (non-working) day"]], dflt: "regular" }],
+    { k: "kind", label: "Kind", type: "choice", req: true, opts: [["regular", "Regular holiday"], ["special", "Special (non-working) day"]], dflt: "regular" },
+    { k: "memo_ref", label: "Proclamation / memo", hint: "e.g. Proclamation 1427 s. 2026, or the CPC memo number" }],
     sort: (a, b) => b.hol_date.localeCompare(a.hol_date), title: (x) => `${x.hol_date} · ${x.name}`, sub: (x) => (x.kind === "special" ? "Special non-working day" : "Regular holiday"),
     validate: (x, row) => (S.live("hr_holiday").some((o) => o.hol_date === x.hol_date && (!row || o.id !== row.id)) ? ["That date is already a holiday."] : []) },
   anchorage_point: { dept: "SMD", label: "Anchorage", fields: [{ k: "point_no", label: "Point no.", type: "int", req: true }, { k: "name", label: "Name" },
@@ -439,6 +442,44 @@ const MASTER = {
       return e;
     },
     actions: [{ label: "Past performance", value: "assess", run: (row) => assessmentSheet(row) }] },
+  hr_tour_scheme: { dept: "HRA", mod: "HM", label: "Tour schemes", fields: [{ k: "code", label: "Code", req: true, hint: "Short code, e.g. T42_7" },
+    { k: "name", label: "Name", req: true }, { k: "days_on", label: "Days on site", type: "int", req: true, dflt: 42 },
+    { k: "days_off", label: "Days off", type: "int", req: true, dflt: 7 },
+    { k: "credit_days", label: "Roster-break credit days per completed tour", type: "float", dflt: 0, hint: "What one completed tour earns. 0 for a plain weekly rest day" },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.code || "").localeCompare(b.code || ""), title: (r) => `${r.code} · ${r.name}`,
+    sub: (r) => `${r.days_on} on / ${r.days_off} off · ${r.credit_days || 0} credit day(s) · off-days are ${HR.offCode(r) === "B" ? "a paid tour break" : "weekly rest"}`,
+    validate: (x, row) => (S.live("hr_tour_scheme").some((o) => o.code === x.code && (!row || o.id !== row.id)) ? [`${x.code} already exists.`] : []) },
+  hr_leave_rule: { dept: "HRA", mod: "HM", label: "Leave rules", fields: [
+    { k: "leave_type", label: "Leave type", type: "choice", req: true, opts: () => HR.LEAVE_TYPES },
+    { k: "days_per_year", label: "Days a year", type: "float", req: true, dflt: 0 },
+    { k: "after_months", label: "Service needed (months)", type: "int", dflt: 0, hint: "SIL: 12 months (Labor Code Art. 95)" },
+    { k: "statutory", label: "Required by law (always paid)", type: "bool", dflt: false },
+    { k: "paid", label: "Paid when credits remain", type: "bool", dflt: true },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.leave_type || "").localeCompare(b.leave_type || ""), title: (r) => HR.LEAVE_TYPES.find((t) => t[0] === r.leave_type)?.[1] || r.leave_type,
+    sub: (r) => [`${r.days_per_year} day(s) a year`, r.after_months ? `after ${r.after_months} month(s)` : null, r.statutory ? "statutory" : r.paid ? "paid from credits" : "unpaid"].filter(Boolean).join(" · "),
+    validate: (x, row) => (S.live("hr_leave_rule").some((o) => o.leave_type === x.leave_type && (!row || o.id !== row.id)) ? ["That leave type already has a rule."] : []) },
+  haul_route: { mod: "PM", label: "Haul routes", fields: [
+    { k: "source_id", label: "From (mining area or pile)", type: "choice", req: true, opts: () => [...P.blocks().map((b) => [b.id, `Mining area – ${P.blockLabel(b)}`]), ...P.piles(null, true).map((p) => [p.id, `Pile – ${P.pileLabel(p)}`])] },
+    { k: "dest_id", label: "To (pile or dump)", type: "choice", req: true, opts: () => [...P.piles(null, true).map((p) => [p.id, `Pile – ${P.pileLabel(p)}`]), ...P.dumps().map((d) => [d.id, `Dump – ${d.name}`])] },
+    { k: "distance_km", label: "One-way distance (km)", type: "float", req: true, hint: "5 km and over counts as a long haul for the driver incentive" },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    beforeSave: (v) => ({ ...v, source_kind: S.get("mine_block", v.source_id) ? "block" : "pile", dest_kind: S.get("stock_pile", v.dest_id) ? "pile" : "dump" }),
+    sort: (a, b) => (a.distance_km || 0) - (b.distance_km || 0), title: (r) => `${P.placeName(r.source_kind, r.source_id)} → ${P.placeName(r.dest_kind, r.dest_id)}`,
+    sub: (r) => `${n2(r.distance_km)} km · ${r.distance_km >= 5 ? "long haul" : "short haul"}` },
+  incentive_rate: { dept: "HRA", mod: "H8", label: "Incentive rates", fields: [
+    { k: "kind", label: "Paid on", type: "choice", req: true, opts: [["driver_trip", "Driver – per trip"], ["operator_hour", "Operator – per operating hour"]], dflt: "driver_trip" },
+    { k: "haul_class", label: "Haul class (drivers)", type: "choice", opts: [["long", "Long haul (5 km and over)"], ["short", "Short haul (under 5 km)"]] },
+    { k: "equip_type", label: "Equipment type (operators)", type: "choice", opts: () => P.EQUIP_TYPES },
+    { k: "activity", label: "Activity (operators)", hint: "Leave blank to cover every activity of that equipment type" },
+    { k: "rate_php", label: "Rate (PHP)", type: "float", req: true },
+    { k: "effective_from", label: "Effective from", type: "date" },
+    { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
+    sort: (a, b) => (a.kind || "").localeCompare(b.kind || "") || (a.equip_type || "").localeCompare(b.equip_type || ""),
+    title: (r) => (r.kind === "driver_trip" ? `Driver – ${r.haul_class === "long" ? "long haul" : "short haul"}` : `Operator – ${P.EQUIP_TYPES.find((t) => t[0] === r.equip_type)?.[1] || r.equip_type || "any"}${r.activity ? ` · ${r.activity}` : ""}`),
+    sub: (r) => `${n2(r.rate_php)} PHP ${r.kind === "driver_trip" ? "per trip" : "per hour"}${r.effective_from ? ` · from ${r.effective_from}` : ""}`,
+    validate: (x) => { const e = []; if (x.kind === "driver_trip" && !x.haul_class) e.push("Choose the haul class."); if (x.kind === "operator_hour" && !x.equip_type) e.push("Choose the equipment type."); return e; } },
   rain_gauge: { mod: "V1", label: "Rain gauges", fields: [{ k: "name", label: "Gauge name", req: true }, { k: "area_id", label: "Tenement (one gauge per tenement)", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
     { k: "location", label: "Location / description" }, { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => (a.name || "").localeCompare(b.name || ""), title: (r) => r.name, sub: (r) => (r.area_id ? P.areaName(r.area_id) : "") },
@@ -518,7 +559,8 @@ async function editMaster(app, table, row) {
     return;
   }
   if (res.action !== "ok") return;
-  if (row) await M.save(table, res.values, row); else await M.save(table, res.values);
+  const vals = spec.beforeSave ? spec.beforeSave({ ...res.values }) : res.values;
+  if (row) await M.save(table, vals, row); else await M.save(table, vals);
   toast("Saved", "good");
   app.refresh(true);
 }

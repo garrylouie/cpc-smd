@@ -14,9 +14,9 @@ export const LOCATIONS = [["marayag", "Marayag"], ["rc_camp", "RC Camp"], ["casi
 export const CONTRACTOR_TYPES = [["security", "Security agency"], ["manpower", "Manpower agency (e.g. PGR)"], ["stevedoring", "Stevedoring contractor"],
   ["mining", "Mining / hauling contractor"], ["lct", "LCT / barge operator"], ["services", "Services"], ["other", "Other"]];
 export const HEADCOUNT_TYPES = ["stevedoring", "mining"];                       // headcount per position, not names
-export const ROSTER_CODES = [["D", "Day 07–19"], ["N", "Night 19–07"], ["O", "Office 08–17"], ["R", "Rest day"], ["L", "Leave"]];
+export const ROSTER_CODES = [["D", "Day 07–19"], ["N", "Night 19–07"], ["O", "Office 07–16"], ["R", "Rest day"], ["B", "Off-tour break (paid)"], ["L", "Leave"]];
 export const CODE_SHIFT = { D: "day", N: "night", O: "office" };
-export const SHIFTS = { day: { label: "Day 07–19", start: 7, hours: 12 }, night: { label: "Night 19–07", start: 19, hours: 12 }, office: { label: "Office 08–17", start: 8, hours: 9 } };
+export const SHIFTS = { day: { label: "Day 07–19", start: 7, hours: 12 }, night: { label: "Night 19–07", start: 19, hours: 12 }, office: { label: "Office 07–16", start: 7, hours: 9 } };
 export const LEAVE_TYPES = [["sil", "Service incentive leave"], ["vl", "Vacation leave"], ["sl", "Sick leave"], ["maternity", "Maternity (RA 11210)"],
   ["paternity", "Paternity (RA 8187)"], ["solo_parent", "Solo parent (RA 11861)"], ["vawc", "VAWC (RA 9262)"], ["women", "Special leave for women (RA 9710)"], ["other", "Other / unpaid"]];
 export const STATUSES = [["present", "Present"], ["absent", "Absent (with notice)"], ["awol", "AWOL (no notice)"], ["rest_day", "Rest day"],
@@ -65,11 +65,29 @@ export const holiday = (d) => S.indexBy("hr_holiday", "d", (x) => x.hol_date).ge
 // ------------------------------------------------------------------ rosters (F-015)
 export const rosterRow = (pid, month) => S.indexBy("hr_roster", "pm", (r) => `${r.person_id}|${r.month}`).get(`${pid}|${month}`)?.[0] || null;
 const J = (x, d) => (typeof x === "string" ? (() => { try { return JSON.parse(x); } catch { return d; } })() : (x ?? d));
-/** roster code of a person on a date: the month's roster, else the person's default (rest on Sundays for office staff) */
+// ---- tour schemes (CPC staff): 42 days on with 7, 10 or 14 days off, or a plain 1 rest day a week
+export const tourSchemes = () => S.live("hr_tour_scheme").filter((t) => t.active !== false).sort((a, b) => (a.code || "").localeCompare(b.code || ""));
+export const tourScheme = (code) => (code ? S.live("hr_tour_scheme").find((t) => t.code === code) || null : null);
+/** a scheme with a long stretch on site is a tour: its off-days are a paid break (B). A short one is just a weekly rest day (R). */
+export const offCode = (t) => (t && t.days_on >= 14 ? "B" : "R");
+/** where a date falls in the person's tour: "on" (working) or "off" (break), or null when they are not on a tour */
+export function tourAt(p, d) {
+  const t = tourScheme(p.tour_scheme);
+  if (!t || !p.tour_start || d < p.tour_start) return null;
+  const len = (t.days_on || 0) + (t.days_off || 0);
+  if (len <= 0) return null;
+  const n = Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${p.tour_start}T00:00:00Z`)) / 864e5);
+  return n % len < t.days_on ? "on" : "off";
+}
+/** roster code of a person on a date: the month's roster, then the tour pattern, else the person's default */
 export function rosterCode(p, d) {
   const r = rosterRow(p.id, monthOf(d));
   const c = r ? J(r.days, {})[d.slice(8)] : null;
   if (c) return c;
+  const t = tourAt(p, d);
+  if (t === "off") return offCode(tourScheme(p.tour_scheme));
+  if (t === "on" && p.roster_default && p.roster_default !== "O") return p.roster_default;
+  if (t === "on" && p.roster_default === "O") return wd(d) === 0 && tourScheme(p.tour_scheme)?.days_on < 14 ? "R" : "O";
   if (!p.roster_default) return null;
   if (p.roster_default === "O" && wd(d) === 0) return "R";
   return p.roster_default;
@@ -81,7 +99,9 @@ export const attFor = (pid, d) => S.indexBy("hr_attendance", "pd", (a) => `${a.p
 export const span = (d, shift) => { const s = SHIFTS[shift] || SHIFTS.day; return [at(d, s.start), at(d, s.start + s.hours)]; };
 export const otApproved = (pid, d) => (S.indexBy("hr_ot", "p", (o) => o.person_id).get(pid) || []).filter((o) => d >= o.date_from && d <= o.date_to).reduce((s, o) => s + (o.hours_per_day || 0), 0);
 export function dayType(p, d) {
-  if (rosterCode(p, d) === "R") return "rest";
+  const rc = rosterCode(p, d);
+  if (rc === "R") return "rest";
+  if (rc === "B") return "offtour";                       // paid break: no premium, and no work expected
   const hol = holiday(d);
   return hol ? (hol.kind === "special" ? "special" : "regular") : "ordinary";
 }
@@ -128,13 +148,106 @@ export const shiftOf = (p, d) => CODE_SHIFT[rosterCode(p, d)] || attFor(p.id, d)
 // ------------------------------------------------------------------ leave (F-014)
 export async function saveLeave(f, existing = null) {
   const p = S.get("hr_person", f.person_id);
-  const ds = dates(f.date_from, f.date_to).filter((d) => rosterCode(p, d) !== "R");
+  const ds = dates(f.date_from, f.date_to).filter((d) => !["R", "B"].includes(rosterCode(p, d)));
   const row = existing ? await M.save("hr_leave", { ...f, days: ds.length }, existing) : await M.save("hr_leave", { ...f, days: ds.length });
   for (const d of ds) await saveAtt(p, d, { shift: shiftOf(p, d), att_status: `leave_${f.leave_type}`, source: "leave", time_in: null, time_out: null, remarks: `Leave form ${f.date_from}` });
   return row;
 }
 export const leaveUsed = (pid, year, type) => S.live("hr_leave").filter((l) => l.person_id === pid && l.leave_type === type && l.date_from.startsWith(String(year))).reduce((s, l) => s + l.days, 0);
 export const leaveCredit = (pid, year, type) => S.live("hr_leave_credit").filter((c) => c.person_id === pid && c.year === year && c.leave_type === type).reduce((s, c) => s + c.days, 0);
+
+// ------------------------------------------------------------------ leave credits earned from attendance
+export const leaveRules = () => S.live("hr_leave_rule").filter((r) => r.active !== false);
+export const leaveRule = (type) => S.live("hr_leave_rule").find((r) => r.leave_type === type) || null;
+const monthsOfService = (p, upto) => (!p.date_hired ? 0 : Math.max(0, Math.floor((Date.parse(`${upto}T00:00:00Z`) - Date.parse(`${p.date_hired}T00:00:00Z`)) / 864e5 / 30.4375)));
+/** days actually worked in the year, from attendance: what the tour credits are earned on */
+export function daysWorked(pid, year, upto = today()) {
+  const end = `${year}-12-31` < upto ? `${year}-12-31` : upto;
+  return dates(`${year}-01-01`, end).filter((d) => attFor(pid, d)?.att_status === "present").length;
+}
+/**
+ * What a person has earned this year, by leave type:
+ *  · break — the paid roster break: one completed tour (days_on days actually worked) earns the scheme's credit days
+ *  · the enrolled rules (SIL, VL …) — the annual entitlement once the required service is in
+ *  · plus any manual adjustment keyed on hr_leave_credit
+ */
+export function creditsEarned(p, year, upto = today()) {
+  const out = {};
+  const t = tourScheme(p.tour_scheme);
+  if (t && t.credit_days > 0 && t.days_on > 0) {
+    const tours = Math.floor(daysWorked(p.id, year, upto) / t.days_on);
+    out.break = { earned: tours * t.credit_days, note: `${tours} completed tour(s) × ${t.credit_days} day(s)` };
+  }
+  const svc = monthsOfService(p, upto);
+  for (const r of leaveRules()) {
+    if (!r.days_per_year) continue;
+    out[r.leave_type] = { earned: svc >= (r.after_months || 0) ? r.days_per_year : 0,
+      note: svc >= (r.after_months || 0) ? `${r.days_per_year} day(s) a year` : `needs ${r.after_months} month(s) of service (has ${svc})` };
+  }
+  for (const c of S.live("hr_leave_credit").filter((c) => c.person_id === p.id && c.year === year)) {
+    const k = c.leave_type;
+    out[k] = out[k] || { earned: 0, note: "" };
+    out[k].earned += c.days;
+    out[k].adjusted = true;
+  }
+  return out;
+}
+/** earned, used and the balance left, by leave type */
+export function creditBalance(p, year, upto = today()) {
+  const earned = creditsEarned(p, year, upto), rows = [];
+  const types = new Set([...Object.keys(earned), ...S.live("hr_leave").filter((l) => l.person_id === p.id && String(l.date_from).startsWith(String(year))).map((l) => l.leave_type)]);
+  for (const t of types) {
+    const e = earned[t]?.earned || 0, u = leaveUsed(p.id, year, t);
+    rows.push({ type: t, label: t === "break" ? "Roster break" : LEAVE_TYPES.find((x) => x[0] === t)?.[1] || t, earned: e, used: u, left: e - u, note: earned[t]?.note || "" });
+  }
+  return rows.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+// ------------------------------------------------------------------ leave outside the roster (SOP-003 §6.5)
+/**
+ * Leave days that the roster does not cover — days the person was due to work but is on leave — split by whether the law
+ * or the enrolled rule makes them paid. A leave type with no rule, or a rule marked unpaid, is unpaid.
+ */
+export function unrosteredLeave(d1, d2, f = {}) {
+  const out = [];
+  for (const p of people(f)) {
+    if (isHeadcountOnly(p)) continue;
+    for (const l of S.live("hr_leave").filter((l) => l.person_id === p.id && l.date_to >= d1 && l.date_from <= d2)) {
+      const ds = dates(l.date_from < d1 ? d1 : l.date_from, l.date_to > d2 ? d2 : l.date_to);
+      const working = ds.filter((d) => CODE_SHIFT[rosterCode(p, d)]);
+      if (!working.length) continue;
+      const rule = leaveRule(l.leave_type);
+      const bal = creditBalance(p, Number(String(l.date_from).slice(0, 4)));
+      const credit = bal.find((b) => b.type === l.leave_type);
+      const covered = Math.max(0, Math.min(working.length, (credit?.earned || 0) - Math.max(0, (credit?.used || 0) - working.length)));
+      const paid = rule?.paid !== false && (rule?.statutory || covered > 0);
+      out.push({ p, leave: l, days: working.length, from: working[0], to: working[working.length - 1],
+        statutory: !!rule?.statutory, paid, unpaidDays: paid ? Math.max(0, working.length - (rule?.statutory ? working.length : covered)) : working.length });
+    }
+  }
+  return out.sort((a, b) => a.from.localeCompare(b.from) || a.p.full_name.localeCompare(b.p.full_name));
+}
+
+// ------------------------------------------------------------------ headcount by division and department
+/** people on strength now, grouped by division then department, split into CPC direct hires and agency workers */
+export function headcount(upto = today()) {
+  const divs = new Map();
+  for (const p of people({ all: true })) {
+    if (isHeadcountOnly(p)) continue;
+    if (p.separated_on && p.separated_on < upto) continue;
+    if (p.date_hired && p.date_hired > upto) continue;
+    const dept = S.get("department", p.dept_code);
+    const dv = dept?.division || "—", code = p.dept_code || "—";
+    if (!divs.has(dv)) divs.set(dv, { division: dv, cpc: 0, agency: 0, total: 0, depts: new Map() });
+    const D = divs.get(dv);
+    if (!D.depts.has(code)) D.depts.set(code, { code, name: dept?.name || code, cpc: 0, agency: 0, total: 0 });
+    const row = D.depts.get(code), k = p.employer_id ? "agency" : "cpc";
+    row[k]++; row.total++; D[k]++; D.total++;
+  }
+  const out = [...divs.values()].sort((a, b) => a.division.localeCompare(b.division));
+  for (const d of out) d.rows = [...d.depts.values()].sort((a, b) => (S.get("department", a.code)?.sort_order ?? 99) - (S.get("department", b.code)?.sort_order ?? 99));
+  return { divisions: out, cpc: out.reduce((s, d) => s + d.cpc, 0), agency: out.reduce((s, d) => s + d.agency, 0), total: out.reduce((s, d) => s + d.total, 0) };
+}
 
 // ------------------------------------------------------------------ checks (fatigue, AWOL, missing)
 /** SOP-003 §6.8: ≤ 12 h a shift, no double shift, ≥ 10 h rest */
@@ -155,7 +268,8 @@ export function awolStreak(p, upto = today()) {
   let k = 0;
   for (let d = upto, i = 0; i < 40; d = addDays(d, -1), i++) {
     const a = attFor(p.id, d);
-    if (rosterCode(p, d) === "R" || a?.att_status === "rest_day" || a?.att_status === "holiday") continue;
+    const rc0 = rosterCode(p, d);
+    if (rc0 === "R" || rc0 === "B" || a?.att_status === "rest_day" || a?.att_status === "holiday") continue;
     if (a?.att_status === "awol") k++; else if (a) break;
   }
   return k;
@@ -170,11 +284,12 @@ const isHeadcountOnly = (p) => HEADCOUNT_TYPES.includes(employer(p)?.contractor_
 export const cutoffRow = (start) => S.live("hr_cutoff").find((c) => c.period_start === start) || null;
 export const isLocked = (d) => S.live("hr_cutoff").some((c) => d >= c.period_start && d <= c.period_end && c.approved_at);
 export function summary(p, d1, d2) {
-  const s = { days: 0, absent: 0, awol: 0, suspended: 0, rest: 0, holiday: 0, leave: {}, late: 0, ut: 0, hours: 0, nd: 0,
+  const s = { days: 0, absent: 0, awol: 0, suspended: 0, rest: 0, offtour: 0, holiday: 0, leave: {}, late: 0, ut: 0, hours: 0, nd: 0,
     ot: { ordinary: 0, rest: 0, special: 0, regular: 0 }, worked_on: { rest: 0, special: 0, regular: 0 }, unapproved: 0, regHolidayOff: 0, missing: [], noOut: [] };
   for (const d of dates(d1, d2)) {
     const a = attFor(p.id, d), code = rosterCode(p, d), dt = dayType(p, d);
-    if (!a) { if (CODE_SHIFT[code] && (!p.date_hired || p.date_hired <= d) && d <= today()) s.missing.push(d); if (dt === "regular" && code !== "R") s.regHolidayOff++; continue; }
+    if (code === "B") s.offtour++;                                           // paid break between tours
+    if (!a) { if (CODE_SHIFT[code] && (!p.date_hired || p.date_hired <= d) && d <= today()) s.missing.push(d); if (dt === "regular" && !["R", "B"].includes(code)) s.regHolidayOff++; continue; }
     const st = a.att_status;
     if (st === "present") {
       s.days++; s.late += a.late_min || 0; s.ut += a.undertime_min || 0; s.hours += a.hours_worked || 0; s.nd += a.night_hours || 0;
