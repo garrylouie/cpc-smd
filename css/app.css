@@ -377,7 +377,8 @@ table.grid input[type=checkbox] { min-height: 0; }
 table.grid td .ro { color: var(--muted); padding: 0 6px; }
 table.grid th.act, table.grid td.act { position: sticky; right: 0; background: var(--sheet); border-left: 1px solid var(--card-b); text-align: center; }
 table.grid th.act { z-index: 3; }
-table.grid td.saved { animation: cellsaved .9s ease-out; }
+table.grid td.flash { animation: cellsaved .9s ease-out; }
+table.grid td[data-saved] { box-shadow: inset 3px 0 0 var(--good); }
 @keyframes cellsaved { from { background: rgba(52, 211, 153, .35); } to { background: transparent; } }
 table.grid td.bad input, table.grid td.bad select { border-color: var(--bad); background: rgba(248, 113, 113, .12); }
 table.grid tr:hover td:not(.rowhead):not(.act) { background: rgba(255, 255, 255, .03); }

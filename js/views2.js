@@ -474,6 +474,7 @@ export function master(root, app) {
   }
   const spec = MASTER[master.tab];
   const BARS = {
+    hr_holiday: "Philippine regular holidays and special non-working days. They set the pay multipliers on the payroll workbook and the day type on attendance. Special WORKING days (e.g. the EDSA anniversary) are ordinary working days: do not enrol them.",
     hr_person: "Everyone whose attendance HRA records: CPC employees, PGR and other service-provider workers, and security guards (no app sign-in needed). Employer blank = CPC. Enrol the agency under Agencies first. Stevedoring and mining contractors are counted by headcount (HRA → Agencies), not listed here.",
     equipment_unit: "Every unit of the fleet, CPC and contractor. Dump trucks run PM on the odometer (5,000 km); machines on SMR hours. Units beyond repair: Active = no.",
     contractor: "Security and manpower agencies, stevedoring, mining and other service providers. Licence, contract and accreditation dates feed the HRA alerts.",

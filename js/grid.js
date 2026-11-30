@@ -73,7 +73,8 @@ export function editGrid(app, table, spec, rows, ed, open) {
         try {
           await M.save(table, { [f.k]: v }, r);
           r[f.k] = v; before = v;
-          td.classList.add("saved"); setTimeout(() => td.classList.remove("saved"), 900);
+          td.dataset.saved = "1";                                 // stays: shows at a glance what was changed in this sitting
+          td.classList.add("flash"); setTimeout(() => td.classList.remove("flash"), 900);
           if (f.k === "active" || f.k === spec.fields[0].k) app.refresh(true);          // the row's own heading changed
         } catch (e) { toast(e?.message || String(e), "bad"); revert(); }
       };

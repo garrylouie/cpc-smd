@@ -146,6 +146,22 @@ export const IMPORTS = {
     existing: () => S.live("contractor").map((c) => `c|${norm(c.name)}`),
     label1: (r) => r.name,
   },
+  hr_holiday: {
+    label: "Holidays", file: "CPC-DIN_Holidays_template",
+    cols: [
+      { h: "Date", k: "hol_date", t: T.date, req: true, ex: "2027-01-01", note: "YYYY-MM-DD" },
+      { h: "Holiday", k: "name", t: T.text, req: true, ex: "New Year's Day" },
+      { h: "Kind", k: "kind", t: T.text, req: true, ex: "Regular", note: "Regular, or Special for a special non-working day. A special WORKING day is an ordinary working day: leave it out" },
+    ],
+    prep(r, e) {
+      const k = norm(r.kind);
+      r.kind = ["regular", "regular holiday", "rh"].includes(k) ? "regular" : ["special", "special non-working", "special (non-working)", "snw", "sh"].includes(k) ? "special" : null;
+      if (!r.kind) e.push(`Kind "${r.kind ?? ""}" must be Regular or Special`);
+    },
+    key: (r) => `h|${r.hol_date}`,
+    existing: () => S.live("hr_holiday").map((x) => `h|${x.hol_date}`),
+    label1: (r) => `${r.hol_date} ${r.name}`,
+  },
   plan_target: {
     label: "Plan and targets", file: "CPC-DIN_Plan_template",
     cols: [
