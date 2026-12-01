@@ -16,7 +16,7 @@ import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
 import * as VV from "./vesselviews.js";
 
-const VERSION = "3.7.0";
+const VERSION = "3.8.0";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
@@ -177,7 +177,7 @@ async function boot() {
   window.addEventListener("offline", () => { M.ctx.online = false; paintTop(); });
   window.addEventListener("hashchange", () => {
     for (const x of document.querySelectorAll(".sheet-wrap.open .sheet-head .x")) x.click();      // leaving the screen closes its forms
-    const r = (location.hash || "").slice(1); app.route = routeOk(r) ? r : homeRoute(); render(); });
+    const r = (location.hash || "").slice(1); app.route = routeOk(r) ? r : homeRoute(); pushRecent(app.route); render(); });
   const off = offlineUser();
   const me = off && S.get("app_user", off.user_id);
   if (M.ctx.cloud.session && me && me.active) return start(me);
@@ -189,6 +189,7 @@ function start(user) {
   M.ctx.site_id = user.site_id;
   app.route = (location.hash || "").slice(1);
   if (!routeOk(app.route)) app.route = homeRoute();
+  pushRecent(app.route);
   document.body.innerHTML = "";
   document.body.append(h("aside", { class: "side", id: "side" }), h("header", { class: "top", id: "top" }),
     h("div", { class: "picker", id: "picker" }), h("main", { id: "main" }), nav());
@@ -341,12 +342,42 @@ const ADMIN = () => [["approvals", "Approvals", "", M.isApprover() || M.canEditA
   ["users", "Users & roles", "", M.canManage() || M.isApprover()],
   ["issues", "Sync issues", "", M.canEditAny()], ["audit", "Audit trail", "", M.seesAudit()]].filter((t) => t[3]);
 let openDepts = (() => { try { return new Set(JSON.parse(localStorage.getItem("cpc_open_depts") || "[]")); } catch { return new Set(); } })();
-/** divisions the person has folded away. Empty = every division open, which is how it starts. */
-let shutDivs = (() => { try { return new Set(JSON.parse(localStorage.getItem("cpc_shut_divs") || "[]")); } catch { return new Set(); } })();
+/** divisions the person has folded away. Null until the first paint: only then is it known which division is theirs.
+ *  With nothing remembered yet, every division but their own starts folded; after that their own choice is kept. */
+let shutDivs = null;
+const SHUT_KEY = "cpc_shut_divs";
+/** the division of the person's own department, falling back to where they are now, then to the first one */
+function homeDivision(mine) {
+  const codes = M.deptsOf(M.ctx.user).filter((c) => c !== "*");
+  const own = mine.find((d) => codes.includes(d.code)) || mine.find((d) => d.code === deptOfRoute(app.route)) || mine[0];
+  return own?.division || null;
+}
+function initDivs(mine) {
+  if (shutDivs) return;
+  const saved = localStorage.getItem(SHUT_KEY);
+  if (saved) { try { shutDivs = new Set(JSON.parse(saved)); return; } catch { /* unreadable: fall through to the default */ } }
+  const home = homeDivision(mine);
+  shutDivs = new Set(mine.map((d) => d.division).filter((v) => v && v !== home));
+}
 function toggleDiv(name) {
   shutDivs.has(name) ? shutDivs.delete(name) : shutDivs.add(name);
-  try { localStorage.setItem("cpc_shut_divs", JSON.stringify([...shutDivs])); } catch { /* storage off */ }
+  try { localStorage.setItem(SHUT_KEY, JSON.stringify([...shutDivs])); } catch { /* storage off */ }
   paintSide();
+}
+
+// ---------------- recents: the screens last opened, so the usual four are one click away
+const RECENT_KEY = "cpc_recent";
+let recents = (() => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]").filter((r) => typeof r === "string"); } catch { return []; } })();
+function pushRecent(r) {
+  if (!r || ["more", "summary", "alerts"].includes(r)) return;        // those two have their own buttons; More is a menu
+  if (recents[0] === r) return;
+  recents = [r, ...recents.filter((x) => x !== r)].slice(0, 6);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recents)); } catch { /* storage off */ }
+}
+/** the short name of a screen, for the recents strip */
+function recentLabel(r) {
+  if (DEPT_ROUTE.test(r)) return S.get("department", r.slice(2))?.code || r.slice(2);
+  return LABEL[r] || ROUTES[r]?.[0] || r;
 }
 function toggleDept(code) {
   openDepts.has(code) ? openDepts.delete(code) : openDepts.add(code);
@@ -360,6 +391,10 @@ function sideNav() {
     sideBtn(["alerts", alertCount ? `Alerts (${alertCount})` : "Alerts", "!"], alertCrit ? "crit" : "")];
   const here = deptOfRoute(app.route);
   const mine = V.myDepts();
+  initDivs(mine);
+  const rec = recents.filter((r) => r !== app.route && routeOk(r)).slice(0, 4);
+  if (rec.length > 1) out.push(h("div", { class: "sec" }, "Recent"),
+    h("div", { class: "recents" }, rec.map((r) => h("button", { class: "rec", title: ROUTES[r]?.[0] || recentLabel(r), onclick: () => app.go(r) }, recentLabel(r)))));
   let div = null;
   for (const d of mine) {
     if (d.division !== div) {

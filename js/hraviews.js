@@ -127,7 +127,7 @@ export function hraSummaryCard(y, app) {
 }
 
 // ------------------------------------------------------------------ timekeeping (H2): encode times or tick present
-const tk = { date: null, shift: "day", dept: "", loc: "", all: false };
+const tk = { date: null, shift: "day", dept: "", loc: "", all: false, tab: "att" };
 export function timekeeping(root, app) {
   if (!M.inDept("HRA")) return notIn(root);
   if (!tk.date) { const l = local(Date.now()); tk.date = HR.today(); tk.shift = l.H >= 7 && l.H < 19 ? "day" : "night"; if (l.H < 7) tk.date = HR.addDays(tk.date, -1); }
@@ -136,6 +136,8 @@ export function timekeeping(root, app) {
   const lc = select([["", "All locations"], ...HR.LOCATIONS], tk.loc); lc.onchange = () => { tk.loc = lc.value; app.refresh(); };
   root.append(h("div", { class: "inrow shiftbar span-all" }, d, dp, lc));
   root.append(seg(Object.entries(HR.SHIFTS).map(([k, v]) => [k, v.label]), tk.shift, (k) => { tk.shift = k; app.refresh(); }));
+  root.append(seg([["att", "Attendance"], ["ops", "Operator hours"]], tk.tab, (k) => { tk.tab = k; app.refresh(); }));
+  if (tk.tab === "ops") return opHours(root, app);
   const locked = HR.isLocked(tk.date);
   const ed = M.canEdit("H2") && (!locked || M.canManage());
   const hol = HR.holiday(tk.date);
@@ -199,6 +201,78 @@ async function saveRows(app, rows) {
   for (const { r, f } of todo) await HR.saveAtt(r.p, tk.date, r.a ? { ...f, ...corr } : f, r.a);
   toast(`${todo.length} record(s) saved`, "good");
   app.refresh(true);
+}
+
+/** Operator hours for one date and shift: the source for the operator half of the incentive scheme.
+ *  Keyed here by HRA from the operators\u2019 own sheets, now that the shift line-up is off the menu. */
+function opHours(root, app) {
+  const ed = M.canEdit("H2") && (!HR.isLocked(tk.date) || M.canManage());
+  const rows = S.live("hr_op_hours").filter((o) => o.work_date === tk.date && o.shift === tk.shift)
+    .map((o) => ({ o, p: S.get("hr_person", o.person_id) }))
+    .filter((x) => !tk.dept || x.p?.dept_code === tk.dept)
+    .sort((a, b) => String(a.p?.full_name || "").localeCompare(String(b.p?.full_name || "")));
+  const units = S.live("equipment_unit").filter((u) => u.active !== false);
+  const types = [...new Set(units.map((u) => u.equip_type).filter(Boolean))].sort();
+  const hours = rows.reduce((t, x) => t + (Number(x.o.hours) || 0), 0);
+  const rated = rows.filter((x) => IN.rateOf("operator_hour", { equip_type: x.o.equip_type, activity: x.o.activity }, tk.date));
+  const open = async (o) => {
+    const res = await formSheet(o ? "Edit operator hours" : "Operator hours", [
+      { k: "person_id", label: "Operator", type: "select", req: true,
+        options: [["", "\u2014"], ...HR.people({ dept: tk.dept || null }).map((p) => [p.id, `${p.full_name} \u00b7 ${p.dept_code}`])] },
+      { k: "unit_id", label: "Unit (optional)", type: "select",
+        options: [["", "\u2014"], ...units.map((u) => [u.id, `${u.unit_no || u.id} \u00b7 ${u.equip_type || ""}`])] },
+      { k: "equip_type", label: "Equipment type", type: "select", req: true, options: [["", "\u2014"], ...types.map((t) => [t, t])] },
+      { k: "activity", label: "Activity", type: "select", req: true, options: [["", "\u2014"], ...P.TASKS.map(([k, l]) => [k, l])] },
+      { k: "hours", label: "Operating hours", type: "number", req: true },
+      { k: "remarks", label: "Remarks", type: "textarea" },
+    ], o || { shift: tk.shift }, {
+      intro: h("p", { class: "muted" }, `${HR.SHIFTS[tk.shift].label} on ${tk.date}. Hours keyed here replace the shift line-up for this shift when the incentive is computed.`),
+      validate: (x) => {
+        const errs = [];
+        const hrs = Number(x.hours);
+        if (!(hrs > 0) || hrs > 24) errs.push("Operating hours must be between 0 and 24.");
+        const clash = S.live("hr_op_hours").find((y) => y.work_date === tk.date && y.shift === tk.shift && y.person_id === x.person_id
+          && y.activity === x.activity && y.equip_type === x.equip_type && (!o || y.id !== o.id));
+        if (clash) errs.push("That operator already has hours for this equipment type and activity on this shift.");
+        const sum = S.live("hr_op_hours").filter((y) => y.work_date === tk.date && y.shift === tk.shift && y.person_id === x.person_id && (!o || y.id !== o.id))
+          .reduce((t, y) => t + (Number(y.hours) || 0), 0);
+        if (sum + hrs > 24) errs.push(`That operator would have ${n2(sum + hrs)} h on one shift.`);
+        return errs;
+      },
+      extra: o && ed ? [{ label: "Remove", kind: "danger", value: "del" }] : [],
+    });
+    if (res?.action === "del") {
+      if (!await confirm("Remove these hours?", `${S.get("hr_person", o.person_id)?.full_name || ""} \u00b7 ${n2(o.hours)} h. The audit trail keeps the record.`)) return;
+      await M.softDelete("hr_op_hours", o);
+      toast("Removed", "good");
+      return app.refresh(true);
+    }
+    if (res?.action !== "ok") return;
+    const v = res.values;
+    const type = v.equip_type || S.get("equipment_unit", v.unit_id)?.equip_type || null;
+    await M.save("hr_op_hours", { ...v, equip_type: type, hours: Number(v.hours), work_date: tk.date, shift: tk.shift }, o);
+    toast("Saved", "good");
+    app.refresh(true);
+  };
+  const head = card(null, h("div", { class: "muted" }, [`${rows.length} record(s)`, `${n2(hours)} operating hours`,
+    rows.length && rated.length < rows.length ? `${rows.length - rated.length} with no rate enrolled` : null].filter(Boolean).join(" \u00b7 ")),
+  h("div", { class: "inrow", style: "margin-top:8px" },
+    ed ? h("button", { class: "btn primary", onclick: () => open(null) }, "Add hours") : null,
+    h("button", { class: "btn", onclick: () => app.go("incentives") }, "Incentive summary")));
+  head.classList.add("span-all");
+  root.append(head);
+  if (!rows.length) return root.append(card(null, empty(ed ? "No operator hours keyed for this shift. Add hours, or leave it to the shift line-up if one was filed."
+    : "No operator hours keyed for this shift.")));
+  const list = h("div", { class: "list" });
+  for (const { o, p } of rows) {
+    const r = IN.rateOf("operator_hour", { equip_type: o.equip_type, activity: o.activity }, tk.date);
+    const task = P.TASKS.find((x) => x[0] === o.activity)?.[1] || o.activity || "";
+    list.append(item(p?.full_name || "(person removed)",
+      [`${o.equip_type || "no type"} \u00b7 ${task}`, o.unit_id ? S.get("equipment_unit", o.unit_id)?.unit_no : null, o.remarks].filter(Boolean).join(" \u00b7 "),
+      h("span", {}, chip(`${n2(o.hours)} h`, ""), r ? chip(`\u20b1 ${n0(o.hours * r.rate_php)}`, "ok") : chip("No rate", "f0")),
+      ed ? () => open(o) : null));
+  }
+  root.append(list);
 }
 
 // ------------------------------------------------------------------ rosters (H1)

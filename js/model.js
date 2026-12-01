@@ -174,6 +174,8 @@ const DEFAULTS = {
   hr_holiday: { hol_date: null, name: "", kind: "regular", memo_ref: null },
   hr_leave_credit: { person_id: null, year: null, leave_type: "sil", days: 0, source: null, remarks: null },
   hr_payroll_summary: { period_from: null, period_to: null, section: "", dept_code: null, employer: null, headcount: null, amount_php: null, remarks: null },
+  // operating hours keyed by HRA on the timekeeping screen: the source for the operator incentive now the shift line-up is off the menu
+  hr_op_hours: { person_id: null, work_date: null, shift: "day", unit_id: null, equip_type: null, activity: null, hours: 0, remarks: null },
   hr_tour_scheme: { code: "", name: "", days_on: 42, days_off: 7, credit_days: 0, remarks: null, active: true },
   hr_leave_rule: { leave_type: "", days_per_year: 0, after_months: 0, statutory: false, paid: true, remarks: null, active: true },
   hr_appraisal: { person_id: null, period_from: null, period_to: null, position: null, scores: {}, kpis: [], overall: null,

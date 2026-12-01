@@ -1,7 +1,8 @@
 // CPC-DIN — production incentive, computed from what MPD already records. Nothing new is keyed for it.
 //   Drivers  : one payment per counted trip, at the long-haul rate when the route is 5 km or more, else the short-haul rate.
 //              The distance comes from the enrolled haul route (source → destination); a route that is not enrolled is listed as unrated.
-//   Operators: paid on operating hours (EMD unit status), at the rate for that equipment type and the task on the shift line-up.
+//   Operators: paid on operating hours. HRA keys those on the timekeeping screen (Operator hours); for a shift with none keyed
+//              the older source still applies - the shift line-up plus EMD unit status.
 // Rates live in Master data → Incentive rates (module H8), which only the HRA Head, OM and RMM can open.
 import * as S from "./store.js";
 import * as P from "./mpd.js";
@@ -48,10 +49,33 @@ export function driverRows(d1, d2) {
   return [...by.values()].sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
 }
 
-/** operator incentive for a period: operating hours by equipment type and task, per operator */
+/** operating hours HRA keyed on the timekeeping screen, as incentive rows */
+function keyedRows(d1, d2, by) {
+  const keyed = new Set();
+  for (const o of S.live("hr_op_hours").filter((o) => o.work_date >= d1 && o.work_date <= d2)) {
+    const p = S.get("hr_person", o.person_id);
+    const name = String(p?.full_name || "").trim();
+    const hrs = Number(o.hours) || 0;
+    if (!name || !(hrs > 0)) continue;
+    keyed.add(`${o.work_date}|${o.shift || ""}`);                               // that shift is accounted for: skip its line-up
+    const type = o.equip_type || S.get("equipment_unit", o.unit_id)?.equip_type || "";
+    const task = P.TASKS.find((x) => x[0] === o.activity)?.[1] || o.activity || "";
+    const key = `${name}|${type}|${o.activity || ""}`;
+    if (!by.has(key)) by.set(key, { name, equip_type: type, task, hours: 0, amount: 0, rated: true });
+    const row = by.get(key);
+    row.hours += hrs;
+    const r = rateOf("operator_hour", { equip_type: type, activity: o.activity }, o.work_date);
+    if (r) row.amount += hrs * r.rate_php; else row.rated = false;
+  }
+  return keyed;
+}
+
+/** operator incentive for a period: operating hours by equipment type and task, per operator.
+ *  Hours keyed by HRA win for a shift; any shift they have not keyed still falls back to the line-up and EMD unit status. */
 export function operatorRows(d1, d2) {
   const by = new Map();
-  for (const l of S.live("shift_lineup").filter((l) => l.prod_date >= d1 && l.prod_date <= d2)) {
+  const keyed = keyedRows(d1, d2, by);
+  for (const l of S.live("shift_lineup").filter((l) => l.prod_date >= d1 && l.prod_date <= d2 && !keyed.has(`${l.prod_date}|${l.shift || ""}`))) {
     const [t0, t1] = HR.span(l.prod_date, l.shift);
     for (const u of P.J(l.units, [])) {
       const name = String(u.operator || "").trim();
