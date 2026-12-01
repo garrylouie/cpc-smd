@@ -174,6 +174,27 @@ export const IMPORTS = {
     existing: () => S.live("contractor").map((c) => `c|${norm(c.name)}`),
     label1: (r) => r.name,
   },
+  hr_payroll_summary: {
+    label: "Payroll summary", file: "CPC-DIN_PayrollSummary_template",
+    cols: [
+      { h: "Period from", al: ["from", "cut-off from"], k: "period_from", t: T.date, req: true, ex: "2026-01-06" },
+      { h: "Period to", al: ["to", "cut-off to"], k: "period_to", t: T.date, req: true, ex: "2026-01-20" },
+      { h: "Section", al: ["department/section"], k: "section", t: T.text, req: true, ex: "FLEET OPERATIONS", note: "The section as the payroll writes it" },
+      { h: "Department", al: ["dept"], k: "dept_code", t: T.text, note: "Code or name. Blank is allowed when the section maps to none" },
+      { h: "Employer", al: ["agency"], k: "employer", t: T.text, ex: "Paragon Global Recruitment" },
+      { h: "Headcount", al: ["hc"], k: "headcount", t: T.int },
+      { h: "Amount (PHP)", al: ["amount", "total payroll"], k: "amount_php", t: T.float, note: "Total for the section in that cut-off. No individual rate is held" },
+      { h: "Remarks", k: "remarks", t: T.text },
+    ],
+    prep(r, e) {
+      if (r.period_to < r.period_from) e.push("Period to is before Period from");
+      if (r.dept_code) { const d = deptOf(r.dept_code); if (!d) e.push(`department "${r.dept_code}" not found`); else r.dept_code = d.code; }
+      if (r.headcount == null && r.amount_php == null) e.push("needs a headcount or an amount");
+    },
+    key: (r) => `p|${r.period_from}|${norm(r.section)}|${norm(r.employer)}`,
+    existing: () => S.live("hr_payroll_summary").map((x) => `p|${x.period_from}|${norm(x.section)}|${norm(x.employer)}`),
+    label1: (r) => `${r.period_from} ${r.section}`,
+  },
   hr_holiday: {
     label: "Holidays", file: "CPC-DIN_Holidays_template",
     cols: [

@@ -6,8 +6,9 @@ import * as HR from "./hra.js";
 import * as PR from "./payroll.js";
 import * as AP from "./appraisal.js";
 import * as IN from "./incentive.js";
+import { importBar } from "./imports.js";
 import * as P from "./mpd.js";
-import { h, sheet, toast, confirm, field, select, ring, card, chip } from "./ui.js";
+import { h, sheet, toast, confirm, field, select, ring, card, chip, bars } from "./ui.js";
 import { fmt, iso, ms, n0, n2, pct, local, toInput, fromInput } from "./util.js";
 import { formSheet } from "./forms.js";
 import { openReport } from "./views2.js";
@@ -655,4 +656,59 @@ function incReport(d1, d2, dr, op, pp) {
       `Drivers: one payment per counted trip, long haul at ${IN.LONG_KM} km and over, from the enrolled haul route. Operators: operating hours from the equipment status, at the rate for the equipment type and the task on the shift line-up. Rates are held in the app and visible only to the HR and Admin Head, the Operations Manager and the Resident Mine Manager.`],
     signatories: [Sig("Prepared by", "", "HR Officer"), Sig("Checked by", "", "HR and Admin Head"), Sig("Approved by", "", "Operations Manager")],
     status: "draft", stem: `HRA_Incentive_${d1}_${d2}` };
+}
+
+// ------------------------------------------------------------------ payroll cost per cut-off (H4)
+const pc = { year: null };
+export function payrollCost(root, app) {
+  if (!M.inDept("HRA") && !M.canSee("H4")) return notIn(root);
+  const ed = M.canEdit("H4");
+  const all = S.live("hr_payroll_summary");
+  const years = [...new Set(all.map((r) => String(r.period_from).slice(0, 4)))].sort().reverse();
+  pc.year = pc.year && years.includes(pc.year) ? pc.year : (years[0] || HR.today().slice(0, 4));
+  if (years.length) {
+    const sel = select(years.map((y) => [y, y]), pc.year);
+    sel.onchange = () => { pc.year = sel.value; app.refresh(); };
+    root.append(h("div", { class: "inrow shiftbar span-all" }, sel));
+  }
+  const rows = all.filter((r) => String(r.period_from).startsWith(pc.year));
+  const periods = [...new Set(rows.map((r) => `${r.period_from}|${r.period_to}`))].sort();
+  const depts = [...new Set(rows.map((r) => r.section))].sort();
+  const cell = (sec, p) => rows.filter((r) => r.section === sec && `${r.period_from}|${r.period_to}` === p);
+  const sum = (xs, k) => xs.reduce((s, r) => s + (r[k] || 0), 0);
+  const total = sum(rows, "amount_php"), peak = Math.max(0, ...periods.map((p) => sum(rows.filter((r) => `${r.period_from}|${r.period_to}` === p), "amount_php")));
+
+  root.append(card(`Payroll cost ${pc.year}`, h("div", { class: "kv kpis" },
+    kv("Cut-offs recorded", String(periods.length)), kv("Total", `₱ ${n0(total)}`),
+    kv("Average a cut-off", periods.length ? `₱ ${n0(total / periods.length)}` : "–"),
+    kv("Highest cut-off", peak ? `₱ ${n0(peak)}` : "–")),
+  h("p", { class: "muted", style: "margin-top:6px" }, "Totals by section and cut-off, as the agency bills them. No individual pay rate is held in the app."),
+  rows.length ? h("button", { class: "btn", style: "margin-top:8px", onclick: () => openReport(payrollCostReport(pc.year, rows, periods, depts)) }, "Payroll cost report (PDF / Excel)") : null));
+
+  if (ed) root.append(card("Import", ...importBar(app, "hr_payroll_summary", "One row per section and cut-off: period from, period to, section, headcount and amount. A section and cut-off already recorded is skipped.")));
+  if (!rows.length) return root.append(card(null, empty("No payroll cost recorded yet. Import the agency's payroll comparison workbook above.")));
+
+  root.append(card("By cut-off", bars(periods.map((p) => ({ label: p.slice(5, 10), value: sum(rows.filter((r) => `${r.period_from}|${r.period_to}` === p), "amount_php") })), " PHP", { height: 150 })));
+  root.append(card("Section by cut-off", h("div", { style: "overflow:auto" }, h("table", { class: "grid" },
+    h("thead", {}, h("tr", {}, h("th", { class: "rowhead" }, "Section"), ...periods.map((p) => h("th", {}, p.slice(5, 10).replace("-", "/"))), h("th", { class: "act" }, "Total"))),
+    h("tbody", {}, ...depts.map((d) => h("tr", {}, h("td", { class: "rowhead" }, d),
+        ...periods.map((p) => { const xs = cell(d, p); const a = sum(xs, "amount_php");
+          return h("td", { title: xs.length ? `${sum(xs, "headcount")} people` : "" }, a ? n0(a) : h("span", { class: "muted" }, "–")); }),
+        h("td", { class: "act" }, h("b", {}, n0(sum(rows.filter((r) => r.section === d), "amount_php")))))),
+      h("tr", {}, h("td", { class: "rowhead" }, h("b", {}, "TOTAL")),
+        ...periods.map((p) => h("td", {}, h("b", {}, n0(sum(rows.filter((r) => `${r.period_from}|${r.period_to}` === p), "amount_php"))))),
+        h("td", { class: "act" }, h("b", {}, n0(total))))))),
+    h("p", { class: "muted" }, "Hover a figure for the headcount behind it.")));
+  root.append(h("div", { class: "dash" }, ...root.childNodes));
+}
+function payrollCostReport(y, rows, periods, depts) {
+  const sum = (xs, k) => xs.reduce((s, r) => s + (r[k] || 0), 0);
+  const body = depts.map((d) => [d, ...periods.map((p) => sum(rows.filter((r) => r.section === d && `${r.period_from}|${r.period_to}` === p), "amount_php")),
+    sum(rows.filter((r) => r.section === d), "amount_php")]);
+  return { title: "Payroll Cost by Cut-off", subtitle: `${y} · ${periods.length} cut-off(s) · total PHP ${n0(sum(rows, "amount_php"))}`, landscape: true, dept: "HR and Admin Department",
+    blocks: [Table(null, [Col("Section", 28), ...periods.map((p) => Col(p.slice(5, 10), 11, "n0", "right")), Col("Total", 14, "n0", "right")], body,
+      ["TOTAL", ...periods.map((p) => sum(rows.filter((r) => `${r.period_from}|${r.period_to}` === p), "amount_php")), sum(rows, "amount_php")]),
+      "Totals as the agency bills them, by section and cut-off. Individual pay rates are not held in the app: they stay in the HRA local workbook."],
+    signatories: [Sig("Prepared by", "", "HR Officer"), Sig("Checked by", "", "HR and Admin Head"), Sig("Approved by", "", "Operations Manager")],
+    status: "draft", stem: `HRA_PayrollCost_${y}` };
 }
