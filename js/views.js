@@ -27,7 +27,7 @@ export const deptRoute = (code) => ({ SMD: "home", MPD: "mpd", EMD: "emd", SCM: 
 export const SUMMARY_CARDS = {};
 /** departments this person works in (TO CPC-DIN-ORM-001 order) */
 export function myDepts() {
-  const all = S.all("department").filter((d) => d.active !== false).sort((a, b) => a.sort_order - b.sort_order);
+  const all = S.all("department").filter((d) => d.active !== false && d.in_nav !== false).sort((a, b) => a.sort_order - b.sort_order);
   const mine = M.deptsOf(M.me());
   return mine.includes("*") ? all : all.filter((d) => mine.includes(d.code));
 }
@@ -555,14 +555,16 @@ async function posSheet(app, nom, pts, from) {
 
 // ================================================================ M9 / M10 shift
 const shiftSel = { date: null, code: null, tab: "att" };
+const shiftTab = () => (M.HIDDEN_TABS.has("turnover") ? "att" : shiftSel.tab);
 export function shift(root, app) {
   if (!shiftSel.date) Object.assign(shiftSel, currentShiftKey());
   const d = h("input", { type: "date", value: shiftSel.date, onchange: () => { shiftSel.date = d.value; app.refresh(); } });
   const seg = (opts, cur, on) => h("div", { class: "seg" }, opts.map(([k, l]) => h("button", { class: cur === k ? "on" : "", onclick: () => on(k) }, l)));
   root.append(card(null, h("div", { class: "inrow" }, d, seg([["day", "Day"], ["night", "Night"]], shiftSel.code, (k) => { shiftSel.code = k; app.refresh(); })),
-    h("div", { style: "height:8px" }), seg([["att", "Attendance (M9)"], ["to", "Turnover (M10)"]], shiftSel.tab, (k) => { shiftSel.tab = k; app.refresh(); })));
+    M.HIDDEN_TABS.has("turnover") ? null                                      // off the menu for now: see HIDDEN_TABS in app.js
+      : h("div", {}, h("div", { style: "height:8px" }), seg([["att", "Attendance (M9)"], ["to", "Turnover (M10)"]], shiftSel.tab, (k) => { shiftSel.tab = k; app.refresh(); }))));
   const ws = M.findShift(shiftSel.date, shiftSel.code);
-  if (shiftSel.tab === "att") attendance(root, app, ws); else turnover(root, app, ws);
+  if (shiftTab() === "att") attendance(root, app, ws); else turnover(root, app, ws);
 }
 
 const ATT = [["present", "P"], ["late", "Late"], ["half_shift", "½"], ["absent", "Abs"], ["leave", "Lv"]];

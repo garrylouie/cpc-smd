@@ -655,8 +655,9 @@ async function addUser(app) {
   let dp;
   const res = await formSheet("Add user", [{ k: "full_name", label: "Full name", req: true }, { k: "position", label: "Position" },
     { k: "role", label: "Role", type: "choice", req: true, opts: roleOpts }, { k: "email", label: "Email (sign-in)", req: true }], {},
-    { validate: (x) => (/^[^@\s]+@[^@\s]+$/.test(x.email || "") ? (dp.value().length ? [] : ["Choose at least one department."]) : ["Enter a valid email."]),
-      onBuild: (f) => { dp = deptPicker(["SMD"]); f.inputs.email.closest(".field").after(h("div", { class: "field" }, h("span", {}, "Department(s)"), dp.el)); } });
+    { validate: (x) => (/^[^@\s]+@[^@\s]+$/.test(x.email || "") ? (dp.value().length ? [] : ["Choose the department this person works in. An Admin can add more later."]) : ["Enter a valid email."]),
+      onBuild: (f) => { dp = deptPicker([]); f.inputs.email.closest(".field").after(h("div", { class: "field" },
+        h("span", {}, "Department(s) – their own only; an Admin can add more later"), dp.el)); } });
   if (!res || res.action !== "ok") return;
   const pw = tempPassword();
   const v = res.values;
@@ -742,7 +743,9 @@ async function editRole(app, role) {
     { k: "active", label: "Active (can be given to users)", type: "bool", dflt: true, section: "Rights" }];
   const vals = role ? { name: role.name, can_approve: role.can_approve, can_manage: role.can_manage, sees_audit: role.sees_audit, active: role.active !== false,
     ...Object.fromEntries(Object.keys(M.MODULES).map((m) => [`p_${m}`, role.perms[m] || "V"])) } : {};
+  const holders = role ? S.all("app_user").filter((u) => u.role === role.code) : [];
   const res = await formSheet(role ? role.name : "New role", fields, vals, {
+    extra: role && !role.built_in ? [{ label: "Delete role", value: "del", kind: "danger" }] : [],
     onBuild: (f) => {
       if (role?.code === "admin") { f.inputs.can_manage.disabled = true; f.inputs.active.disabled = true; }
       const quick = h("div", { class: "inrow", style: "margin:6px 0" }, [["All: view only", "V"], ["All: approve", "A"], ["Clear", "N"]].map(([t, lvl]) =>
@@ -751,7 +754,18 @@ async function editRole(app, role) {
     },
     validate: (x) => (!role && S.all("app_role_def").some((r) => r.name.toLowerCase() === x.name.toLowerCase()) ? ["A role with this name already exists."] : []),
   });
-  if (!res || res.action !== "ok") return;
+  if (!res) return;
+  if (res.action === "del") {
+    if (role.code === M.ctx.user.role) return toast("You cannot delete your own role.", "bad");
+    if (holders.length) return toast(`${holders.length} user(s) still have this role: ${holders.slice(0, 3).map((u) => u.full_name).join(", ")}${holders.length > 3 ? "…" : ""}. Move them to another role first.`, "bad");
+    if (!(await confirm("Delete role", `Delete "${role.name}"? Nobody has it, so nothing else changes. This cannot be undone.`, "Delete"))) return;
+    try { await M.ctx.cloud.del("app_role_def", "code", role.code); }
+    catch (e) { return toast(e instanceof Offline ? "No signal – roles can only be changed with signal" : `The server refused the delete: ${e.message}`, "bad"); }
+    await S.remove("app_role_def", [role.code]);
+    toast("Role deleted", "good");
+    return app.refresh();
+  }
+  if (res.action !== "ok") return;
   const x = res.values;
   const perms = Object.fromEntries(Object.keys(M.MODULES).map((m) => [m, x[`p_${m}`]]).filter(([, l]) => l && l !== "V"));   // view only is the default (not stored)
   let canApprove = x.can_approve;

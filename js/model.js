@@ -6,6 +6,8 @@ import { DEFAULT_GRACE_H, DESPATCH_PCT, fmt, iso, ms, nowIso, shiftWindow, uuid,
 export const ctx = { user: null, device: null, site_id: null, cloud: null, online: navigator.onLine };
 
 // ------------------------------------------------------------------ roles
+/** screens kept out of the menu for now, to keep it short. Take a code out of this list and the screen is back. */
+export const HIDDEN_TABS = new Set(["lineup", "turnover"]);
 export const MODULES = { M0: "Nominations", M1: "SOF Events", M2: "Draft Survey / Daily Update", M3: "LCT / Barge Trips",
   M4: "Vessel Performance", M8: "Anchorage & Shifting", M9: "Shift Attendance", M10: "Shift Turnover", MD: "Master Data (shared)",
   PM: "MPD Master Data", P1: "Shift Line-up & Log", P2: "Trip Tickets", P3: "Stockyard & Reclaim", P4: "Shift Lock & Production Reports",
@@ -84,6 +86,8 @@ export const canReview = (module) => deptOk(module) && ["R", "A"].includes(perm(
 export const canApproveIn = (module) => deptOk(module) && perm(module) === "A";
 const flag = (k) => flagOf(me(), k);
 export const isApprover = () => flag("can_approve");
+/** true if the role may enter data anywhere: a dashboard-only role (every module "N") gets no entry screens */
+export const canEditAny = () => Object.keys(MODULES).some((m) => canEdit(m));
 export const canManage = () => flag("can_manage");
 export const seesAudit = () => flag("sees_audit");
 export const roles = () => S.all("app_role_def").map((r) => roleDef(r.code)).sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name));

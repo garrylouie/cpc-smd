@@ -16,7 +16,7 @@ import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
 import * as VV from "./vesselviews.js";
 
-const VERSION = "3.6.0";
+const VERSION = "3.7.0";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
@@ -323,9 +323,9 @@ async function doSync(loud) {
 const DEPT_TABS = {
   SMD: () => [["home", "Dashboard", "M7", true], ["noms", "Nominations", "M0", M.canSee("M0")], ["sof", "SOF events & laytime", "M1", M.canSee("M1")],
     ["survey", "Draft survey / daily update", "M2", M.canSee("M2")], ["lct", "LCT / barge trips", "M3", M.canSee("M3")],
-    ["anchorage", "Anchorage & shifting", "M8", M.canSee("M8")], ["shift", "Attendance & turnover", "M9", M.canSee("M9") || M.canSee("M10")],
+    ["anchorage", "Anchorage & shifting", "M8", M.canSee("M8")], ["shift", M.HIDDEN_TABS.has("turnover") ? "Shift attendance" : "Attendance & turnover", "M9", M.canSee("M9") || M.canSee("M10")],
     ["vperf", "Vessel performance", "M4", M.canSee("M4")], ["reports", "Reports (PDF / Excel)", "", true]],
-  MPD: () => [["mpd", "Dashboard", "", true], ["lineup", "Shift line-up & log", "P1", M.canSee("P1")], ["tickets", "Trip tickets", "P2", M.canSee("P2")],
+  MPD: () => [["mpd", "Dashboard", "", true], ["lineup", "Shift line-up & log", "P1", M.canSee("P1")], ["tickets", "Trip tickets", "P2", M.canSee("P2")],   // lineup: see HIDDEN_TABS
     ["stockyard", "Stockyard & reclaim", "P3", M.canSee("P3")], ["production", "Production & shift lock", "P4", M.canSee("P4")]],
   EMD: () => [["emd", "Dashboard", "", true], ["fleet", "Fleet status & SMR", "E1", M.canSee("E1")], ["workorders", "Work orders", "E2", M.canSee("E2")],
     ["pm", "Preventive maintenance", "E3", M.canSee("E3")], ["efuel", "Fuel accountability", "E4", M.canSee("E4")], ["kpi", "KPIs & reports", "E5", M.canSee("E5")]],
@@ -335,10 +335,19 @@ const DEPT_TABS = {
   ENV: () => [["env", "Dashboard", "", true], ["rainfall", "Rainfall record", "V1", M.canSee("V1")], ["envrep", "Rainfall report", "V2", M.canSee("V2") || M.canSee("V1")]],
   MPE: () => [["mpe", "Actual vs Plan", "Q2", true], ["plan", "Plan & targets", "Q1", M.canSee("Q1")]],
 };
-const deptTabs = (code) => (DEPT_TABS[code] ? DEPT_TABS[code]() : [[`d_${code}`, "Dashboard", "", true]]).filter((t) => t[3]);
-const ADMIN = () => [["approvals", "Approvals", "", true], ["master", "Master data", "", true], ["users", "Users & roles", "", M.canManage() || M.isApprover()],
-  ["issues", "Sync issues", "", true], ["audit", "Audit trail", "", M.seesAudit()]].filter((t) => t[3]);
+const deptTabs = (code) => (DEPT_TABS[code] ? DEPT_TABS[code]() : [[`d_${code}`, "Dashboard", "", true]]).filter((t) => t[3] && !M.HIDDEN_TABS.has(t[0]));
+// a dashboard-only role (General Manager, Executive) gets no approvals, no master data and no sync queue
+const ADMIN = () => [["approvals", "Approvals", "", M.isApprover() || M.canEditAny()], ["master", "Master data", "", M.canManage() || M.canEditAny()],
+  ["users", "Users & roles", "", M.canManage() || M.isApprover()],
+  ["issues", "Sync issues", "", M.canEditAny()], ["audit", "Audit trail", "", M.seesAudit()]].filter((t) => t[3]);
 let openDepts = (() => { try { return new Set(JSON.parse(localStorage.getItem("cpc_open_depts") || "[]")); } catch { return new Set(); } })();
+/** divisions the person has folded away. Empty = every division open, which is how it starts. */
+let shutDivs = (() => { try { return new Set(JSON.parse(localStorage.getItem("cpc_shut_divs") || "[]")); } catch { return new Set(); } })();
+function toggleDiv(name) {
+  shutDivs.has(name) ? shutDivs.delete(name) : shutDivs.add(name);
+  try { localStorage.setItem("cpc_shut_divs", JSON.stringify([...shutDivs])); } catch { /* storage off */ }
+  paintSide();
+}
 function toggleDept(code) {
   openDepts.has(code) ? openDepts.delete(code) : openDepts.add(code);
   try { localStorage.setItem("cpc_open_depts", JSON.stringify([...openDepts])); } catch { /* storage off */ }
@@ -350,9 +359,16 @@ function sideNav() {
   const out = [h("div", { class: "sec" }, "Overview"), sideBtn(["summary", "Dashboard summary", "Σ"]),
     sideBtn(["alerts", alertCount ? `Alerts (${alertCount})` : "Alerts", "!"], alertCrit ? "crit" : "")];
   const here = deptOfRoute(app.route);
+  const mine = V.myDepts();
   let div = null;
-  for (const d of V.myDepts()) {
-    if (d.division !== div) { div = d.division; out.push(h("div", { class: "sec" }, div)); }
+  for (const d of mine) {
+    if (d.division !== div) {
+      div = d.division;
+      const shut = shutDivs.has(div), n = mine.filter((x) => x.division === div).length;
+      out.push(h("button", { class: `sec divsec ${shut ? "shut" : ""}`.trim(), title: `${div} – ${n} department(s)`, onclick: () => toggleDiv(div) },
+        h("span", { class: "lbl" }, div), h("span", { class: "lbl chev" }, shut ? `▸ ${n}` : "▾")));
+    }
+    if (shutDivs.has(d.division) && here !== d.code) continue;         // folded away, unless you are in it
     const open = openDepts.has(d.code);
     out.push(h("button", { class: `dept ${here === d.code ? "here" : ""} ${open ? "open" : ""}`.trim(), title: d.name, "data-dept": d.code,
       onclick: () => toggleDept(d.code) },

@@ -90,6 +90,11 @@ export class Cloud {
     if (![200, 201, 204].includes(st)) throw err(st, d);
   }
 
+  /** delete the rows of `table` where `col` equals `value` (the server's own rules still decide whether it may go) */
+  async del(table, col, value) {
+    return this._call("DELETE", `/rest/v1/${table}`, { params: { [col]: `eq.${value}` } });
+  }
+
   async rpc(fn, args = {}) {
     await this.ensure();
     const [st, d] = await this._call("POST", `/rest/v1/rpc/${fn}`, { body: args });

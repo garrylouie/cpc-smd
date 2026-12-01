@@ -17,7 +17,7 @@ export const HEADCOUNT_TYPES = ["stevedoring", "mining"];                       
 export const ROSTER_CODES = [["D", "Day 07–19"], ["N", "Night 19–07"], ["O", "Office 07–16"], ["R", "Rest day"], ["B", "Roster break (paid)"], ["L", "Leave"]];
 export const CODE_SHIFT = { D: "day", N: "night", O: "office" };
 export const SHIFTS = { day: { label: "Day 07–19", start: 7, hours: 12 }, night: { label: "Night 19–07", start: 19, hours: 12 }, office: { label: "Office 07–16", start: 7, hours: 9 } };
-export const LEAVE_TYPES = [["sil", "Service incentive leave"], ["vl", "Vacation leave"], ["sl", "Sick leave"], ["maternity", "Maternity (RA 11210)"],
+export const LEAVE_TYPES = [["break", "Roster break (paid)"], ["sil", "Service incentive leave"], ["vl", "Vacation leave"], ["sl", "Sick leave"], ["maternity", "Maternity (RA 11210)"],
   ["paternity", "Paternity (RA 8187)"], ["solo_parent", "Solo parent (RA 11861)"], ["vawc", "VAWC (RA 9262)"], ["women", "Special leave for women (RA 9710)"], ["other", "Other / unpaid"]];
 export const STATUSES = [["present", "Present"], ["absent", "Absent (with notice)"], ["awol", "AWOL (no notice)"], ["rest_day", "Rest day"],
   ["holiday", "Holiday (not worked)"], ["suspended", "Suspended"], ...LEAVE_TYPES.map(([k, l]) => [`leave_${k}`, `Leave – ${l}`])];
