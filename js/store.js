@@ -1,7 +1,7 @@
 // Offline store: every table lives in IndexedDB and in memory (a season is a few thousand rows).
 // Same tables and columns as the desktop app and the server.
 const DB_NAME = "cpc_smd";
-const DB_VERSION = 6;                        // 5: Mine Production (MPTS) · 6: HRA, ENV rainfall, MPE plan
+const DB_VERSION = 7;                        // 5: Mine Production (MPTS) · 6: HRA, ENV rainfall, MPE plan · 7: roster schemes, leave rules, appraisal, haul routes, incentive rates
 // Bump DB_VERSION whenever a table is added to SYNCED: without it an existing database keeps the old stores and the new table is missing.
 
 export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user", "department"];

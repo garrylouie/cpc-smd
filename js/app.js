@@ -14,8 +14,9 @@ import { h, sheet, toast, confirm, field, isWide } from "./ui.js";
 import { fmt } from "./util.js";
 import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
+import * as VV from "./vesselviews.js";
 
-const VERSION = "3.4.0";
+const VERSION = "3.5.0";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
@@ -31,6 +32,7 @@ const ROUTES = {
   hra: ["HRA Dashboard", HV.hraHome], timekeeping: ["Timekeeping", HV.timekeeping], rosters: ["Rosters", HV.rosters], otleave: ["OT & leave", HV.otleave],
   cutoff: ["Cut-off & payroll summary", HV.cutoff], agencies: ["Agencies & guards", HV.agencies],
   appraisals: ["Performance appraisal", HV.appraisals], incentives: ["Production incentive", HV.incentives],
+  vperf: ["Vessel performance", VV.vesselPerf],
   env: ["Environment Dashboard", EN.envHome], rainfall: ["Rainfall record", EN.rainfall], envrep: ["Rainfall report", EN.envReports],
   mpe: ["MPE Dashboard", MPE.mpeHome], plan: ["Plan & targets", MPE.planEntry], home: ["SMD Dashboard", V.home], sof: ["SOF events", V.sof], lct: ["LCT / barge trips", V.lct], shift: ["Shift", V.shift],
   more: ["More", V.more], anchorage: ["Anchorage & shifting", V.anchorage], approvals: ["Approvals", V.approvals],
@@ -45,7 +47,7 @@ const ICONS = { timekeeping: "M12 8v4l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", r
   lct: "M3 16h18l-3 4H6zM6 16V9h8v7M14 11h4l2 5", shift: "M8 7a4 4 0 108 0 4 4 0 00-8 0M4 21c0-4 4-6 8-6s8 2 8 6",
   survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
   approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
-const LABEL = { rainfall: "Rain", appraisals: "Appraisal", incentives: "Incentive", envrep: "Report", plan: "Plan", timekeeping: "Time", rosters: "Roster", otleave: "OT/Leave", cutoff: "Cut-off", agencies: "Agencies", fleet: "Fleet", workorders: "WOs", pm: "PM", kpi: "KPIs", efuel: "Fuel", fuel: "Fuel", tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
+const LABEL = { vperf: "Vessels", rainfall: "Rain", appraisals: "Appraisal", incentives: "Incentive", envrep: "Report", plan: "Plan", timekeeping: "Time", rosters: "Roster", otleave: "OT/Leave", cutoff: "Cut-off", agencies: "Agencies", fleet: "Fleet", workorders: "WOs", pm: "PM", kpi: "KPIs", efuel: "Fuel", fuel: "Fuel", tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
 const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: ["LCT / barge trips (M3)", "Trip tickets and cycle times"],
   shift: ["Shift attendance & turnover (M9/M10)", "Per shift"], survey: ["Draft survey / daily update (M2)", "Daily reports and laytime update"],
   noms: ["Nominations (M0)", "Vessels, ETA, cargo and commercial terms"] };
@@ -55,7 +57,7 @@ const routeOk = (r) => !!ROUTES[r] || (DEPT_ROUTE.test(r) && V.myDepts().some((d
 const routeTitle = (r) => ROUTES[r]?.[0] || (isWide() ? `${S.get("department", r.slice(2))?.name || r.slice(2)} Dashboard` : `${r.slice(2)} Dashboard`);
 const routeView = (r) => ROUTES[r]?.[1] || ((root, a) => V.deptHome(root, a, r.slice(2)));
 /** which department a screen belongs to (sidebar opens that department) */
-const SMD_ROUTES = ["home", "noms", "sof", "survey", "lct", "anchorage", "shift", "reports"];
+const SMD_ROUTES = ["home", "noms", "sof", "survey", "lct", "anchorage", "shift", "vperf", "reports"];
 const MPD_ROUTES = ["mpd", "lineup", "tickets", "stockyard", "production"];
 const EMD_ROUTES = ["emd", "fleet", "workorders", "pm", "kpi", "efuel"];
 const SCM_ROUTES = ["scm", "fuel"];
@@ -321,7 +323,7 @@ const DEPT_TABS = {
   SMD: () => [["home", "Dashboard", "M7", true], ["noms", "Nominations", "M0", M.canSee("M0")], ["sof", "SOF events & laytime", "M1", M.canSee("M1")],
     ["survey", "Draft survey / daily update", "M2", M.canSee("M2")], ["lct", "LCT / barge trips", "M3", M.canSee("M3")],
     ["anchorage", "Anchorage & shifting", "M8", M.canSee("M8")], ["shift", "Attendance & turnover", "M9", M.canSee("M9") || M.canSee("M10")],
-    ["reports", "Reports (PDF / Excel)", "", true]],
+    ["vperf", "Vessel performance", "M4", M.canSee("M4")], ["reports", "Reports (PDF / Excel)", "", true]],
   MPD: () => [["mpd", "Dashboard", "", true], ["lineup", "Shift line-up & log", "P1", M.canSee("P1")], ["tickets", "Trip tickets", "P2", M.canSee("P2")],
     ["stockyard", "Stockyard & reclaim", "P3", M.canSee("P3")], ["production", "Production & shift lock", "P4", M.canSee("P4")]],
   EMD: () => [["emd", "Dashboard", "", true], ["fleet", "Fleet status & SMR", "E1", M.canSee("E1")], ["workorders", "Work orders", "E2", M.canSee("E2")],

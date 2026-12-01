@@ -47,10 +47,12 @@ export async function readTable(file) {
 
 // ---- value readers: return [value, error]
 const norm = (s) => String(s ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+/** a masterlist writes "NONE", "NA" or "-" where it means nothing: for a number column those are blank, not an error */
+const BLANK = (v) => { const s = String(v ?? "").trim(); return ["none", "na", "n/a", "-", "--", "n.a.", "nil"].includes(s.toLowerCase()) ? "" : s; };
 const T = {
   text: (v) => [String(v ?? "").trim() || null, null],
-  int: (v) => { const s = String(v ?? "").trim(); if (!s) return [null, null]; const n = Math.round(Number(s.replace(/,/g, ""))); return Number.isFinite(n) ? [n, null] : [null, `"${s}" is not a whole number`]; },
-  float: (v) => { const s = String(v ?? "").trim(); if (!s) return [null, null]; const n = Number(s.replace(/,/g, "")); return Number.isFinite(n) ? [n, null] : [null, `"${s}" is not a number`]; },
+  int: (v) => { const s = BLANK(v); if (!s) return [null, null]; const n = Math.round(Number(s.replace(/,/g, ""))); return Number.isFinite(n) ? [n, null] : [null, `"${s}" is not a whole number`]; },
+  float: (v) => { const s = BLANK(v); if (!s) return [null, null]; const n = Number(s.replace(/,/g, "")); return Number.isFinite(n) ? [n, null] : [null, `"${s}" is not a number`]; },
   date: (v) => {
     const s = String(v ?? "").trim(); if (!s) return [null, null];
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) return [s.slice(0, 10), null];
@@ -84,9 +86,35 @@ export const IMPORTS = {
       { h: "Separated on", al: ["separated", "end of contract"], k: "separated_on", t: T.date, note: "End of contract / separation date (leave blank if still working)" },
       { h: "Active", k: "active", t: T.bool, ex: "yes" },
       { h: "Remarks", k: "remarks", t: T.text },
+      // --- 201 file. Pay rates and government ID numbers (SSS, PhilHealth, Pag-IBIG, TIN) are deliberately not held here.
+      { h: "Surname", k: "surname", t: T.text }, { h: "First name", k: "first_name", t: T.text }, { h: "Middle name", k: "middle_name", t: T.text },
+      { h: "Roster scheme", al: ["scheme", "tour scheme"], k: "tour_scheme", t: T.text, note: "Code from Master data → Roster schemes, e.g. T42_7" },
+      { h: "Roster started on", al: ["tour start"], k: "tour_start", t: T.date },
+      { h: "Area", k: "area", t: T.text, note: "Marayag, Rapid City, Surigao, MV" },
+      { h: "Section", al: ["department/section"], k: "section", t: T.text, note: "The section as the masterlist writes it" },
+      { h: "Employment status", al: ["employment statusf"], k: "employment_status", t: T.text, note: "Regular, Probationary, Project" },
+      { h: "Date of regularization", al: ["regularized"], k: "date_regularized", t: T.date },
+      { h: "Reporting to", al: ["reports to"], k: "reports_to", t: T.text },
+      { h: "Sex", al: ["gender"], k: "sex", t: T.text }, { h: "Civil status", k: "civil_status", t: T.text },
+      { h: "Date of birth", al: ["birth date", "dob"], k: "date_of_birth", t: T.date },
+      { h: "Address", k: "address", t: T.text }, { h: "Home location", k: "home_location", t: T.text },
+      { h: "Skills", al: ["skill group"], k: "skill_group", t: T.text }, { h: "Level", k: "level", t: T.text },
+      { h: "Contact number", al: ["contact no", "mobile"], k: "contact_no", t: T.text }, { h: "Email", k: "email", t: T.text },
+      { h: "Brgy clearance", k: "clearance_brgy", t: T.text }, { h: "Police clearance", k: "clearance_police", t: T.text },
+      { h: "Mayor clearance", k: "clearance_mayor", t: T.text }, { h: "Medical certificate", k: "medical_cert", t: T.text },
+      { h: "License no. / code", al: ["licensed no./code", "license"], k: "license_no", t: T.text },
+      { h: "Skill test result", k: "skill_test", t: T.text }, { h: "Blood type", k: "blood_type", t: T.text },
+      { h: "In case of emergency", al: ["emergency contact"], k: "emg_name", t: T.text },
+      { h: "Emergency contact no.", al: ["contact no."], k: "emg_contact", t: T.text },
+      { h: "Relationship", k: "emg_relation", t: T.text },
+      { h: "No. children", al: ["children"], k: "children", t: T.int },
+      { h: "Height", k: "height", t: T.text }, { h: "Weight", k: "weight", t: T.float },
     ],
     prep(r, e) {
       const d = deptOf(r.dept_code); if (!d) e.push(`department "${r.dept_code}" not found`); else r.dept_code = d.code;
+      if (r.tour_scheme) { const t = S.live("hr_tour_scheme").find((x) => norm(x.code) === norm(r.tour_scheme)); if (!t) e.push(`roster scheme "${r.tour_scheme}" is not enrolled`); else r.tour_scheme = t.code; }
+      if (!r.full_name && (r.surname || r.first_name)) r.full_name = `${r.surname || ""}, ${r.first_name || ""}`.trim();
+      for (const k of ["employment_status", "civil_status", "sex", "level", "skill_group", "area", "home_location"]) if (r[k]) r[k] = String(r[k]).trim();
       const ev = norm(r.employer_id);
       if (ev && !["cpc", "direct"].includes(ev)) { const c = contractorOf(r.employer_id); if (!c) e.push(`employer "${r.employer_id}" is not enrolled under Agencies`); else r.employer_id = c.id; } else r.employer_id = null;
       const ro = String(r.roster_default || "").trim().toUpperCase(); r.roster_default = ["D", "N", "O"].includes(ro) ? ro : null;

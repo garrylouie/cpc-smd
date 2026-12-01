@@ -14,7 +14,7 @@ export const LOCATIONS = [["marayag", "Marayag"], ["rc_camp", "RC Camp"], ["casi
 export const CONTRACTOR_TYPES = [["security", "Security agency"], ["manpower", "Manpower agency (e.g. PGR)"], ["stevedoring", "Stevedoring contractor"],
   ["mining", "Mining / hauling contractor"], ["lct", "LCT / barge operator"], ["services", "Services"], ["other", "Other"]];
 export const HEADCOUNT_TYPES = ["stevedoring", "mining"];                       // headcount per position, not names
-export const ROSTER_CODES = [["D", "Day 07–19"], ["N", "Night 19–07"], ["O", "Office 07–16"], ["R", "Rest day"], ["B", "Off-tour break (paid)"], ["L", "Leave"]];
+export const ROSTER_CODES = [["D", "Day 07–19"], ["N", "Night 19–07"], ["O", "Office 07–16"], ["R", "Rest day"], ["B", "Roster break (paid)"], ["L", "Leave"]];
 export const CODE_SHIFT = { D: "day", N: "night", O: "office" };
 export const SHIFTS = { day: { label: "Day 07–19", start: 7, hours: 12 }, night: { label: "Night 19–07", start: 19, hours: 12 }, office: { label: "Office 07–16", start: 7, hours: 9 } };
 export const LEAVE_TYPES = [["sil", "Service incentive leave"], ["vl", "Vacation leave"], ["sl", "Sick leave"], ["maternity", "Maternity (RA 11210)"],
@@ -65,10 +65,10 @@ export const holiday = (d) => S.indexBy("hr_holiday", "d", (x) => x.hol_date).ge
 // ------------------------------------------------------------------ rosters (F-015)
 export const rosterRow = (pid, month) => S.indexBy("hr_roster", "pm", (r) => `${r.person_id}|${r.month}`).get(`${pid}|${month}`)?.[0] || null;
 const J = (x, d) => (typeof x === "string" ? (() => { try { return JSON.parse(x); } catch { return d; } })() : (x ?? d));
-// ---- tour schemes (CPC staff): 42 days on with 7, 10 or 14 days off, or a plain 1 rest day a week
+// ---- roster schemes (CPC staff): 42 days on with 7, 10 or 14 days off, or a plain 1 rest day a week
 export const tourSchemes = () => S.live("hr_tour_scheme").filter((t) => t.active !== false).sort((a, b) => (a.code || "").localeCompare(b.code || ""));
 export const tourScheme = (code) => (code ? S.live("hr_tour_scheme").find((t) => t.code === code) || null : null);
-/** a scheme with a long stretch on site is a tour: its off-days are a paid break (B). A short one is just a weekly rest day (R). */
+/** a scheme with a long stretch on site runs in cycles: its off-days are a paid break (B). A short one is just a weekly rest day (R). */
 export const offCode = (t) => (t && t.days_on >= 14 ? "B" : "R");
 /** where a date falls in the person's tour: "on" (working) or "off" (break), or null when they are not on a tour */
 export function tourAt(p, d) {

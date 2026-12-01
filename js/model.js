@@ -7,7 +7,7 @@ export const ctx = { user: null, device: null, site_id: null, cloud: null, onlin
 
 // ------------------------------------------------------------------ roles
 export const MODULES = { M0: "Nominations", M1: "SOF Events", M2: "Draft Survey / Daily Update", M3: "LCT / Barge Trips",
-  M8: "Anchorage & Shifting", M9: "Shift Attendance", M10: "Shift Turnover", MD: "Master Data (shared)",
+  M4: "Vessel Performance", M8: "Anchorage & Shifting", M9: "Shift Attendance", M10: "Shift Turnover", MD: "Master Data (shared)",
   PM: "MPD Master Data", P1: "Shift Line-up & Log", P2: "Trip Tickets", P3: "Stockyard & Reclaim", P4: "Shift Lock & Production Reports",
   EM: "EMD Master Data (register, PM intervals)", E1: "Unit Status & SMR", E2: "Breakdowns & Work Orders", E3: "PM Planning & Extensions",
   E4: "Fuel Accountability (EMD)", E5: "EMD KPIs & Reports", SM: "SCM Master Data (tanks, fuel trucks)", S1: "Fuel Depot & Dispensing",
@@ -18,11 +18,11 @@ const ALL_A = Object.fromEntries(Object.keys(MODULES).map((m) => [m, "A"]));
 /** which department a module belongs to (migration 013 module_dept): M* SMD, P* MPD, E* EMD, S* SCM, MD every department */
 export const moduleDept = (m) => (m === "MD" ? null : ({ M: "SMD", P: "MPD", E: "EMD", S: "SCM", H: "HRA", V: "ENV", Q: "MPE" })[m[0]] || null);
 const BUILT_IN = [   // used only until the first sync brings the server's role table
-  ["shipment_clerk", "Shipment Clerk", { M0: "E", M1: "R", M2: "R", M3: "E", M8: "R", M9: "R", M10: "R" }, 0, 0, 0],
+  ["shipment_clerk", "Shipment Clerk", { M4: "R", M0: "E", M1: "R", M2: "R", M3: "E", M8: "R", M9: "R", M10: "R" }, 0, 0, 0],
   ["vessel_monitoring", "Vessel Monitoring", { M1: "E", M3: "E", M8: "E", M9: "E", M10: "E" }, 0, 0, 0],
-  ["draft_surveyor", "Draft Surveyor", { M0: "E", M1: "E", M2: "E", M8: "E", M9: "E", M10: "E" }, 0, 0, 0],
+  ["draft_surveyor", "Draft Surveyor", { M4: "R", M0: "E", M1: "E", M2: "E", M8: "E", M9: "E", M10: "E" }, 0, 0, 0],
   ["sdm_supervisor_foreman", "SDM Supervisor / Foreman", { M1: "E", M3: "E", M8: "E", M9: "E", M10: "E" }, 0, 0, 0],
-  ["smd_superintendent", "SMD Superintendent", { M0: "E", M1: "R", M2: "R", M3: "R", M8: "R", M9: "R", M10: "R" }, 0, 0, 1],
+  ["smd_superintendent", "SMD Superintendent", { M4: "A", M0: "E", M1: "R", M2: "R", M3: "R", M8: "R", M9: "R", M10: "R" }, 0, 0, 1],
   ["om", "Operations Manager", ALL_A, 1, 1, 1], ["rm", "Resident Mine Manager", ALL_A, 1, 1, 1], ["admin", "Admin", ALL_A, 1, 1, 1],
   ["mpd_superintendent", "Mine Production Superintendent", { PM: "E", P1: "A", P2: "A", P3: "A", P4: "A", MD: "E" }, 0, 0, 1],
   ["mine_foreman", "Mine Foreman", { P1: "E", P2: "E", P3: "R", P4: "E" }, 0, 0, 0],
@@ -161,6 +161,11 @@ const DEFAULTS = {
   fuel_dip: { tank_id: null, dip_date: null, dip_l: 0, meter: null, note: null },
   // HR and Admin (migration 015)
   hr_person: { emp_no: null, full_name: "", position: "", dept_code: "", employer_id: null, location: null, biometric_id: null, roster_default: null, tour_scheme: null, tour_start: null,
+    surname: null, first_name: null, middle_name: null, area: null, section: null, date_regularized: null, reports_to: null,
+    employment_status: null, sex: null, civil_status: null, date_of_birth: null, address: null, home_location: null,
+    skill_group: null, level: null, contact_no: null, email: null, clearance_brgy: null, clearance_police: null,
+    clearance_mayor: null, medical_cert: null, license_no: null, skill_test: null, blood_type: null,
+    emg_name: null, emg_contact: null, emg_relation: null, children: null, height: null, weight: null,
     date_hired: null, separated_on: null, remarks: null, active: true },
   hr_holiday: { hol_date: null, name: "", kind: "regular", memo_ref: null },
   hr_leave_credit: { person_id: null, year: null, leave_type: "sil", days: 0, source: null, remarks: null },

@@ -284,13 +284,13 @@ export function otleave(root, app) {
     const y = Number(HR.today().slice(0, 4));
     const ps = HR.people().filter((p) => !p.employer_id);
     root.append(card(`Leave credits ${y}`, ps.length ? h("div", { style: "overflow:auto" }, h("table", { class: "access cyc" },
-      h("tr", {}, ...["Name", "Dept", "Tour", "Type", "Earned", "Used", "Left", "How it was earned"].map((t) => h("th", {}, t))),
+      h("tr", {}, ...["Name", "Dept", "Scheme", "Type", "Earned", "Used", "Left", "How it was earned"].map((t) => h("th", {}, t))),
       ps.flatMap((p) => { const rows = HR.creditBalance(p, y);
         return rows.length ? rows.map((b, i) => h("tr", { class: M.canEdit("HM") ? "tap" : "", onclick: M.canEdit("HM") ? () => creditSheet(app, p, y) : null },
           h("td", {}, i ? "" : p.full_name), h("td", {}, i ? "" : p.dept_code), h("td", {}, i ? "" : (HR.tourScheme(p.tour_scheme)?.code || "—")),
           h("td", {}, b.label), h("td", {}, n2(b.earned)), h("td", {}, n2(b.used)), h("td", {}, h("b", { class: b.left < 0 ? "bad" : "" }, n2(b.left))), h("td", { class: "muted" }, b.note)))
           : [h("tr", {}, h("td", {}, p.full_name), h("td", {}, p.dept_code), h("td", {}, HR.tourScheme(p.tour_scheme)?.code || "—"), h("td", { colspan: 5, class: "muted" }, "nothing earned yet"))]; }))) : empty("No CPC direct hires enrolled."),
-    h("p", { class: "muted" }, "Earned from attendance: a completed tour (days actually worked) earns the roster-break days of the scheme; SIL and VL come from the enrolled leave rules once the service is in. Tap a row to key a manual adjustment. Set the schemes and rules in Master data.")));
+    h("p", { class: "muted" }, "Earned from attendance: a completed cycle (days actually worked) earns the break days of the scheme; SIL and VL come from the enrolled leave rules once the service is in. Tap a row to key a manual adjustment. Set the roster schemes and leave rules in Master data.")));
   } else {
     const [d1, d2] = HR.periodOf(HR.today());
     const m0 = `${HR.today().slice(0, 7)}-01`;
