@@ -7,6 +7,8 @@ import { h, sheet, toast, confirm, field, select, ring, bars, card, chip, isWide
 import { fmt, fmtDay, iso, ms, n0, n2, pct, monthName, local } from "./util.js";
 import { formSheet } from "./forms.js";
 import { openReport } from "./views2.js";
+import { psum } from "./reports.js";
+import { importBar } from "./imports.js";
 
 const kv = (k, v) => h("div", {}, h("span", {}, k), h("b", {}, v));
 const seg = (opts, cur, on) => h("div", { class: "seg wrap", style: "margin:6px 0 10px" }, opts.map(([k, l]) => h("button", { class: cur === k ? "on" : "", onclick: () => on(k) }, l)));
@@ -520,6 +522,31 @@ export function production(root, app) {
     item("Daily Production Report", `${view.date} · both shifts, month to date vs plan`, null, () => openReport(P.dailyReport(view.date))),
     item("Daily Stockyard Inventory", view.date, null, () => openReport(P.inventoryReport(view.date))),
     item("Contractor Trip Summary", `${monthName(mth)} ${y} · basis of hauling payment`, null, () => openReport(P.contractorSummary(y, mth))))));
+  root.append(monthlyCard(app, y));
+}
+
+/** Monthly production keyed from the old reports: the 2026 season has no trip tickets behind it. */
+function monthlyCard(app, y) {
+  const all = P.prodImported();
+  const rows = all.filter((r) => String(r.period || "").startsWith(String(y))).sort((a, b) => String(a.period).localeCompare(String(b.period)));
+  const ore = psum(rows.map((r) => P.oreOf(r))), waste = psum(rows.map((r) => P.wasteOf(r)));
+  const body = h("div", {},
+    h("div", { class: "muted" }, rows.length
+      ? `${rows.length} row(s) for ${y} · ${n0(ore)} WMT ore · ${n0(waste)} WMT waste. These months are the figure of record: dashboards and Actual vs Plan read them instead of the tickets.`
+      : `No month keyed in for ${y}. Download the template, fill it in and import it — one row per month per mining area.`),
+    rows.length ? bars(rows.map((r) => ({ label: r.period.slice(5), value: P.oreOf(r) })), " WMT ore", { height: 120 }) : null);
+  const list = h("div", { class: "list" });
+  for (const r of rows) {
+    list.append(item(`${r.period} · ${P.prodWhere(r)}`,
+      [`${n0(P.oreOf(r))} WMT ore`, P.wasteOf(r) ? `${n0(P.wasteOf(r))} WMT waste` : null, r.ni_pct != null ? `${n2(r.ni_pct)}% Ni` : null,
+        r.fe_pct != null ? `${n2(r.fe_pct)}% Fe` : null, r.remarks].filter(Boolean).join(" · "),
+      chip("imported", ""), M.canEdit("P4") ? () => app.go("master") : null));
+  }
+  const c = card("Monthly production (keyed from the old reports)", body,
+    M.canEdit("P4") ? importBar(app, "mpd_production", "One row per month per mining area. Grades are the weighted average for the month.") : null,
+    rows.length ? list : null);
+  c.classList.add("span-all");
+  return c;
 }
 
 async function lockStep(app, what) {

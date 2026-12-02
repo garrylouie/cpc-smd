@@ -1,7 +1,7 @@
 // Offline store: every table lives in IndexedDB and in memory (a season is a few thousand rows).
 // Same tables and columns as the desktop app and the server.
 const DB_NAME = "cpc_smd";
-const DB_VERSION = 9;                        // 5: Mine Production (MPTS) · 6: HRA, ENV rainfall, MPE plan · 7: roster schemes, leave rules, appraisal, haul routes, incentive rates · 8: payroll summary · 9: operator hours
+const DB_VERSION = 10;                        // 5: Mine Production (MPTS) · 6: HRA, ENV rainfall, MPE plan · 7: roster schemes, leave rules, appraisal, haul routes, incentive rates · 8: payroll summary · 9: operator hours · 10: monthly production
 // Bump DB_VERSION whenever a table is added to SYNCED: without it an existing database keeps the old stores and the new table is missing.
 
 export const REFERENCE = ["site", "activity_category", "app_role_def", "app_user", "department"];
@@ -13,7 +13,7 @@ export const SYNCED = ["anchorage_point", "loading_point", "craft", "personnel",
   "unit_status", "smr_reading", "work_order", "pm_extension", "fuel_tank", "fuel_move", "fuel_dip",
   "hr_person", "hr_holiday", "hr_leave_credit", "hr_roster", "hr_attendance", "hr_ot", "hr_leave", "hr_cutoff", "hr_headcount", "hr_compliance", "hr_incident",
   "rain_gauge", "rain_log", "plan_target",
-  "hr_tour_scheme", "hr_leave_rule", "hr_appraisal", "haul_route", "incentive_rate", "hr_payroll_summary", "hr_op_hours"];
+  "hr_tour_scheme", "hr_leave_rule", "hr_appraisal", "haul_route", "incentive_rate", "hr_payroll_summary", "hr_op_hours", "mpd_production"];
 const KEY = { app_role_def: "code", department: "code" };
 const EXTRA = ["outbox", "audit", "conflicts", "state"];
 

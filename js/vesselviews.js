@@ -3,11 +3,11 @@ import * as S from "./store.js";
 import * as M from "./model.js";
 import * as V from "./vessel.js";
 import { h, card, chip, select, bars, toast } from "./ui.js";
-import { n0, n2, fmt } from "./util.js";
+import { n0, n2, fmt, monthName } from "./util.js";
 import { KV, Col, Table, Sig } from "./reports.js";
 import { openReport } from "./views2.js";
 
-const st = { season: null, open: null };
+const st = { season: null, open: null, month: null };
 const DAY = 864e5;
 const d1 = (x) => (x == null ? "–" : n2(x));
 const day = (t) => (t ? new Date(t).toISOString().slice(0, 10) : "–");
@@ -53,6 +53,9 @@ export function vesselPerf(root, app) {
       h("td", {}, r.portDays ? `${d1(r.portDays)} d` : "–"))))),
     h("p", { class: "muted" }, "Tap a shipment for its timeline and stoppages.")));
 
+  // ---- vessel against vessel
+  root.append(compareCard(rows, app));
+
   // ---- one vessel
   const one = rows.find((r) => r.nom.id === st.open);
   if (one) root.append(vesselCard(one, f));
@@ -62,6 +65,63 @@ export function vesselPerf(root, app) {
   if (cs.length) root.append(card("Where the time went this season", bars(cs.slice(0, 10).map(([k, v]) => ({ label: V.title(k), value: v })), " h", { height: 150, empty: "No stoppages recorded" }),
     h("p", { class: "muted" }, "Hours counted against laytime, biggest cause first. Loading, concurrent can tests and barge shifting are not stoppages.")));
   root.append(h("div", { class: "dash" }, ...root.childNodes));
+}
+
+/** One tile per KPI, the vessels in the same order in every tile, best bar green and worst red.
+ *  Each KPI keeps its own scale: hours, days, WMT and USD never share an axis. */
+function tile(m, cmp, sc) {
+  const xs = sc[m.k];
+  const vals = xs.map((x) => x.v).filter((v) => v != null && Number.isFinite(v));
+  const span = Math.max(...vals.map((v) => Math.abs(v)), 0) || 1;
+  const bestI = xs.reduce((b, x, i) => (x.score != null && (b < 0 || x.score > xs[b].score) ? i : b), -1);
+  const worstI = xs.reduce((b, x, i) => (x.score != null && (b < 0 || x.score < xs[b].score) ? i : b), -1);
+  const fmtV = (v) => (v == null ? "–" : m.pct ? `${n0(v * 100)}%` : Math.abs(v) >= 100 ? n0(v) : n2(v));
+  return h("div", { class: "cmptile" },
+    h("div", { class: "cmph" }, m.name, h("span", { class: "muted" }, m.pct ? "" : ` ${m.unit}`)),
+    h("div", { class: "muted cmpdir" }, m.dir === "high" ? "more is better" : "less is better"),
+    ...cmp.map((r, i) => h("div", { class: "cmprow" },
+      h("span", { class: "cmpn", title: `${r.vessel} · ${r.shipment}` }, r.vessel),
+      h("span", { class: "cmptrack" }, h("span", { class: `cmpfill ${i === bestI ? "good" : i === worstI ? "bad" : ""}`.trim(),
+        style: `width:${xs[i].v == null ? 0 : Math.max(2, (100 * Math.abs(xs[i].v)) / span)}%` })),
+      h("b", { class: "cmpv" }, fmtV(xs[i].v)))));
+}
+
+function compareCard(rows, app) {
+  const ms = V.monthsOf(rows);
+  const opts = [["", `Whole season ${st.season}`], ...ms.map((p) => [p, monthName(Number(p.slice(5, 7)) - 1) + " " + p.slice(0, 4)])];
+  if (st.month && !ms.includes(st.month)) st.month = null;
+  const pick = select(opts, st.month || "");
+  pick.onchange = () => { st.month = pick.value || null; app.refresh(); };
+  const cmp = V.compare(rows, st.month);
+  if (cmp.length < 1) {
+    return card("Vessel against vessel", h("div", { class: "inrow" }, pick),
+      empty("No shipment finished loading in this period, so there is nothing to compare."));
+  }
+  const sc = V.scores(cmp);
+  const live = V.METRICS.filter((m) => sc[m.k].some((x) => x.v != null));
+  const ld = V.leaders(cmp);
+  const rate = ld.find((x) => x.m.k === "rate");
+  const heat = (score) => (score == null ? "" : score >= 0.75 ? "background:rgba(44,160,90,.20)"
+    : score >= 0.55 ? "background:rgba(44,160,90,.10)" : score <= 0.25 ? "background:rgba(205,70,60,.18)"
+    : score <= 0.45 ? "background:rgba(205,70,60,.09)" : "");
+  const fmtV = (m, v) => (v == null ? "–" : m.pct ? `${n0(v * 100)}%` : Math.abs(v) >= 100 ? n0(v) : n2(v));
+  const table = h("div", { style: "overflow:auto" }, h("table", { class: "access cyc" },
+    h("tr", {}, h("th", {}, "KPI"), h("th", {}, ""), ...cmp.map((r) => h("th", { title: r.shipment }, r.vessel))),
+    live.map((m) => h("tr", {},
+      h("td", {}, m.name), h("td", { class: "muted" }, m.pct ? "%" : m.unit),
+      ...sc[m.k].map((x) => h("td", { style: heat(x.score) }, fmtV(m, x.v)))))));
+  const c = card(`Vessel against vessel${st.month ? "" : ` · season ${st.season}`}`,
+    h("div", { class: "inrow" }, pick),
+    h("div", { class: "muted" }, `${cmp.length} shipment(s), best loading rate first.${rate
+      ? ` ${rate.best.r.vessel} leads on loading rate at ${n0(rate.best.v)} WMT/day${cmp.length > 1 ? `, ${rate.worst.r.vessel} trails at ${n0(rate.worst.v)}` : ""}.` : ""}`),
+    h("div", { class: "cmpgrid" }, live.map((m) => tile(m, cmp, sc))),
+    h("h4", {}, "Every KPI, scored against this set"),
+    table,
+    h("p", { class: "muted" }, "Green is the better end of this set and red the poorer, per KPI, so a column that is green most of the way down "
+      + "is the vessel that cost the least time. A KPI with one shipment only is left unshaded. Laytime saved is days under the allowance: "
+      + "a minus figure means the shipment ran onto demurrage."));
+  c.classList.add("span-all");
+  return c;
 }
 
 function vesselCard(r, f) {

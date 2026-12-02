@@ -135,6 +135,10 @@ const DEFAULTS = {
   // Mine Production (migration 012)
   mine_area: { code: null, name: "", remarks: null, active: true },
   mine_block: { area_id: null, block_code: "", ore_class: null, block_state: "open", remarks: null, active: true },
+  // monthly production keyed from the old reports, one row per month per mining area. Where a month is here it is
+  // the figure of record for that month: the 2026 season was run on paper, so there are no trip tickets behind it.
+  mpd_production: { period: null, block_id: null, area_id: null, limonite_wmt: null, transition_wmt: null, saprolite_wmt: null, lowgrade_wmt: null,
+    ore_wmt: null, waste_wmt: null, topsoil_wmt: null, move_bcm: null, ni_pct: null, fe_pct: null, moisture_pct: null, ore_trips: null, remarks: null },
   equipment_unit: { unit_no: "", equip_type: "dump_truck", owner_contractor_id: null, truck_class: "Standard", rated_payload_t: null, remarks: null, active: true,
     make: null, model: null, serial_no: null, year_built: null, commissioned_on: null, warranty_until: null, warranty_by: null, pm_interval_h: null,
     last_pm_smr: null, last_pm_on: null, fuel_baseline_lph: null, meter_type: "hours", cpc_fuel: false, accredit_sticker: null, accredit_until: null },

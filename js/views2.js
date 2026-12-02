@@ -337,6 +337,31 @@ const MASTER = {
   mine_area: { mod: "PM", label: "Tenements", fields: [{ k: "name", label: "Tenement name", req: true }, { k: "code", label: "Code" },
     { k: "remarks", label: "Remarks", type: "textarea" }, { k: "active", label: "Active", type: "bool", dflt: true }],
     sort: (a, b) => a.name.localeCompare(b.name), title: (r) => r.name, sub: (r) => r.code || "" },
+  mpd_production: { mod: "P4", label: "Monthly production (keyed from the old reports)",
+    fields: [{ k: "period", label: "Month (YYYY-MM)", req: true, hint: "One row per month per mining area. A month here is the production figure of record for that month, and trip tickets are not added to it." },
+      { k: "block_id", label: "Mining area", type: "choice", opts: () => P.blocks().map((b) => [b.id, b.block_code]), hint: "Leave blank and choose a tenement, or leave both blank for a site-wide total" },
+      { k: "area_id", label: "Tenement", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
+      { k: "limonite_wmt", label: "Limonite (WMT)", type: "number" }, { k: "transition_wmt", label: "Transition (WMT)", type: "number" },
+      { k: "saprolite_wmt", label: "Saprolite (WMT)", type: "number" }, { k: "lowgrade_wmt", label: "Low grade (WMT)", type: "number" },
+      { k: "ore_wmt", label: "Ore total (WMT)", type: "number", hint: "Blank: added up from the classes above" },
+      { k: "waste_wmt", label: "Waste (WMT)", type: "number" }, { k: "topsoil_wmt", label: "Topsoil (WMT)", type: "number" }, { k: "move_bcm", label: "Movement (BCM)", type: "number" },
+      { k: "ni_pct", label: "Ni (%)", type: "number", hint: "Weighted average for the month" }, { k: "fe_pct", label: "Fe (%)", type: "number" }, { k: "moisture_pct", label: "Moisture (%)", type: "number" },
+      { k: "ore_trips", label: "Ore trips", type: "number" }, { k: "remarks", label: "Remarks", type: "textarea" }],
+    sort: (a, b) => String(b.period || "").localeCompare(String(a.period || "")) || String(a.block_id || "").localeCompare(String(b.block_id || "")),
+    title: (r) => `${r.period || "?"} \u00b7 ${P.prodWhere(r)}`,
+    sub: (r) => [P.oreOf(r) ? `${Math.round(P.oreOf(r))} WMT ore` : null, P.wasteOf(r) ? `${Math.round(P.wasteOf(r))} WMT waste` : null,
+      r.ni_pct != null ? `${r.ni_pct}% Ni` : null].filter(Boolean).join(" \u00b7 "),
+    beforeSave: (x) => { const m = String(x.period || "").match(/^(\d{4})-(\d{1,2})$/); if (m) x.period = `${m[1]}-${String(m[2]).padStart(2, "0")}`; return x; },
+    validate: (x, row) => {
+      const errs = [];
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(x.period || ""))) errs.push("Month must be YYYY-MM.");
+      if (x.block_id && x.area_id) errs.push("Choose a mining area or a tenement, not both.");
+      if (S.live("mpd_production").some((o) => o.period === x.period && (o.block_id || null) === (x.block_id || null)
+        && (o.area_id || null) === (x.area_id || null) && (!row || o.id !== row.id))) {
+        errs.push("That month already has a row for this mining area or tenement.");
+      }
+      return errs;
+    } },
   mine_block: { mod: "PM", label: "Mining areas", fields: [{ k: "block_code", label: "Mining area ID", req: true, hint: "A division of the tenement. Not a block-model block (the block model is not integrated yet)" },
     { k: "area_id", label: "Tenement", type: "choice", opts: () => P.areas().map((a) => [a.id, a.name]) },
     { k: "ore_class", label: "Ore class (optional – leave blank until the block model / bench plan is set)", type: "choice", opts: () => P.classOpts(true), hint: "The ore class is always chosen per hauling ticket; a value here only pre-fills the ticket" },
@@ -582,6 +607,25 @@ async function editMaster(app, table, row) {
 
 // ================================================================ users & roles
 const LEVELS = [["N", "—  no access"], ["V", "View only"], ["R", "Review (read, return)"], ["E", "Encode (add / edit)"], ["A", "Approve & lock"]];
+/** What a role or a person may do, in words: the screens they can work in, by department, and never a module code.
+ *  Codes (M1, H2, P4 ...) key the permissions and the server's policies, so they stay internal to the app. */
+function accessText(levelOf, own = null) {
+  const WORK = { R: "review", E: "encode", A: "approve" };
+  const byDept = new Map();
+  let hidden = 0;
+  for (const m of Object.keys(M.MODULES)) {
+    const lv = levelOf(m);
+    if (lv === "N") { hidden++; continue; }
+    if (!WORK[lv]) continue;                                   // plain view is the default: not worth naming
+    const d = M.moduleDept(m), key = d ? S.get("department", d)?.code || d : "shared";
+    if (!byDept.has(key)) byDept.set(key, []);
+    byDept.get(key).push(`${M.MODULES[m].replace(/\s*\(.*\)\s*/g, "")}${own && m in own ? "*" : ""} ${WORK[lv]}`);
+  }
+  const parts = [...byDept].map(([d, xs]) => `${d}: ${xs.join(", ")}`);
+  if (!parts.length) parts.push(hidden >= Object.keys(M.MODULES).length ? "dashboards only" : "view only, everywhere");
+  else if (hidden) parts.push("nothing elsewhere");
+  return parts.join(" · ");
+}
 const LV_SHORT = { N: "none", "": "view", V: "view", R: "review", E: "encode", A: "approve" };
 const FLAGS = [["can_approve", "Approve, lock and unlock records"], ["can_manage", "Admin – users, roles and access"], ["sees_audit", "See the audit trail"],
   ["laytime_alerts", "Receives laytime alerts"]];
@@ -612,7 +656,7 @@ export function users(root, app) {
     const short = { N: "–", "": "View", R: "Review", E: "Encode", A: "Approve" };
     root.append(h("div", { class: "list cols" }, M.roles().map((r) => h("div", { class: `item ${mg ? "tap" : ""}`, onclick: mg ? () => editRole(app, r) : null },
       h("div", { class: "row1" }, h("span", { class: "t" }, r.name), r.active === false ? chip("inactive", "f0") : chip(`${count[r.code] || 0} user(s)`)),
-      h("div", { class: "muted" }, Object.keys(M.MODULES).map((m) => `${m} ${short[r.perms[m] || ""]}`).join(" · ")),
+      h("div", { class: "muted" }, accessText((m) => r.perms[m] || "")),
       h("div", { class: "muted" }, [r.can_approve ? "approves" : null, r.can_manage ? "users & roles" : null, r.sees_audit ? "audit trail" : null].filter(Boolean).join(" · "))))));
     if (mg) root.append(h("button", { class: "fab", "aria-label": "New role", onclick: () => editRole(app, null) }, "+"));
   }
@@ -670,7 +714,7 @@ async function userSheet(app, u) {
   const own = J(u.perms, {});
   const a = await sheet(u.full_name, h("div", { class: "kvlist" }, kvRow("Role", M.roleName(u.role)), kvRow("Position", u.position || "–"),
     kvRow("Email", u.email), kvRow("Department(s)", deptText(u)), kvRow("Active", u.active ? "Yes" : "No"),
-    kvRow("Access", Object.keys(M.MODULES).map((m) => `${m} ${LV_SHORT[M.levelOf(u, m)]}${m in own ? "*" : ""}`).join(" · ")),
+    kvRow("Access", accessText((m) => M.levelOf(u, m), own)),
     kvRow("Rights", FLAGS.filter(([k]) => hasFlag(u, k)).map(([, l]) => l).join(" · ") || "–"),
     Object.keys(own).length ? h("p", { class: "muted" }, "* set for this person (differs from the role)") : null),
     [{ label: "Reset password", value: "reset" }, { label: u.active ? "Deactivate" : "Reactivate", kind: u.active ? "danger" : "good", value: "toggle" },
@@ -736,7 +780,8 @@ function roleCode(name) {
 
 async function editRole(app, role) {
   const fields = [{ k: "name", label: "Role name", req: true, ph: "e.g. General Manager, VP Operations" },
-    ...Object.entries(M.MODULES).map(([code, name]) => ({ k: `p_${code}`, label: `${code}  ${name}`, type: "choice", req: true, opts: LEVELS, dflt: "V", section: "Access per module" })),
+    ...Object.entries(M.MODULES).map(([code, name]) => ({ k: `p_${code}`, label: name, type: "choice", req: true, opts: LEVELS, dflt: "V",
+      section: `Access · ${M.moduleDept(code) ? S.get("department", M.moduleDept(code))?.name || M.moduleDept(code) : "shared"}` })),
     { k: "can_approve", label: "Can approve, lock and unlock records", type: "bool", dflt: false, section: "Rights" },
     { k: "can_manage", label: "Admin – users, roles and access", type: "bool", dflt: false, section: "Rights" },
     { k: "sees_audit", label: "Can see the audit trail", type: "bool", dflt: false, section: "Rights" },

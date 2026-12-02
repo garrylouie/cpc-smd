@@ -64,3 +64,57 @@ export function causes(rows) {
   return Object.entries(m).sort((a, b) => b[1] - a[1]);
 }
 export const title = (k) => String(k).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+// ---------------------------------------------------------------- comparing the vessels
+// The KPIs are in different units (days, hours, WMT, WMT/day, USD), so they are never drawn on one shared axis:
+// each gets its own little chart with the vessels in the same order, and the table scores each vessel per KPI.
+// dir high: more is better. dir low: less is better.
+export const METRICS = [
+  { k: "rate", name: "Loading rate", unit: "WMT/day", dir: "high", get: (r) => r.rate },
+  { k: "rateVsCp", name: "Rate against CP", unit: "%", dir: "high", pct: true, get: (r) => r.rateVsCp },
+  { k: "saved", name: "Laytime saved", unit: "days", dir: "high", get: (r) => (r.over == null ? null : -r.over) },
+  { k: "loadingDays", name: "Loading duration", unit: "days", dir: "low", get: (r) => r.loadingDays },
+  { k: "portDays", name: "Port stay", unit: "days", dir: "low", get: (r) => r.portDays },
+  { k: "waitDays", name: "Waiting before loading", unit: "days", dir: "low", get: (r) => r.waitDays },
+  { k: "stopHours", name: "Stoppages", unit: "h", dir: "low", get: (r) => r.stopHours },
+  { k: "trips", name: "LCT / barge trips used", unit: "trips", dir: "low", get: (r) => r.trips || null },
+  { k: "tripAvg", name: "Average a trip", unit: "WMT", dir: "high", get: (r) => r.tripAvg },
+  { k: "fill", name: "Cargo against plan", unit: "%", dir: "high", pct: true, get: (r) => r.fill },
+  { k: "loaded", name: "Cargo loaded", unit: "WMT", dir: "high", get: (r) => r.loaded },
+  { k: "money", name: "Despatch earned / demurrage owed", unit: "USD", dir: "high", get: (r) => r.money },
+];
+export const metric = (k) => METRICS.find((m) => m.k === k) || null;
+/** the months of a season that have a completed shipment, oldest first */
+export const monthsOf = (rows) => [...new Set(done(rows).map((r) => new Date(r.completed).toISOString().slice(0, 7)))].sort();
+/** the shipments to compare: completed ones, in a month or across the whole season, best loading rate first */
+export function compare(rows, month = null) {
+  return done(rows).filter((r) => !month || new Date(r.completed).toISOString().slice(0, 7) === month)
+    .sort((a, b) => (b.rate || 0) - (a.rate || 0) || String(a.vessel).localeCompare(String(b.vessel)));
+}
+/** per metric: each shipment's value, and a 0..1 score where 1 is the best of this set (null when nothing to compare) */
+export function scores(cmp) {
+  const out = {};
+  for (const m of METRICS) {
+    const vals = cmp.map((r) => m.get(r));
+    const nums = vals.filter((v) => v != null && Number.isFinite(v));
+    const lo = Math.min(...nums), hi = Math.max(...nums), span = hi - lo;
+    out[m.k] = cmp.map((r, i) => {
+      const v = vals[i];
+      if (v == null || !Number.isFinite(v) || nums.length < 2) return { v, score: null };
+      const up = span ? (v - lo) / span : 0.5;                        // 1 = highest value
+      return { v, score: m.dir === "high" ? up : 1 - up };
+    });
+  }
+  return out;
+}
+/** who leads and who trails on each metric, for the one-line summary */
+export function leaders(cmp) {
+  const sc = scores(cmp);
+  return METRICS.map((m) => {
+    const xs = sc[m.k].map((x, i) => ({ ...x, r: cmp[i] })).filter((x) => x.score != null);
+    if (!xs.length) return null;
+    const best = xs.reduce((a, b) => (b.score > a.score ? b : a));
+    const worst = xs.reduce((a, b) => (b.score < a.score ? b : a));
+    return { m, best, worst };
+  }).filter(Boolean);
+}

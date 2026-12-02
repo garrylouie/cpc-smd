@@ -16,7 +16,7 @@ import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
 import * as VV from "./vesselviews.js";
 
-const VERSION = "3.8.0";
+const VERSION = "3.9.0";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
@@ -49,9 +49,11 @@ const ICONS = { timekeeping: "M12 8v4l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", r
   survey: "M4 20h16M6 20V10M10 20V4M14 20v-8M18 20v-5", noms: "M3 15l2 5h14l2-5zM6 15V8h12v7M12 8V3M9 5h6",
   approvals: "M4 12l5 5L20 6", reports: "M6 3h9l4 4v14H6zM9 12h6M9 16h6M9 8h3", more: "M4 6h16M4 12h16M4 18h16" };
 const LABEL = { vperf: "Vessels", paycost: "Pay cost", rainfall: "Rain", appraisals: "Appraisal", incentives: "Incentive", envrep: "Report", plan: "Plan", timekeeping: "Time", rosters: "Roster", otleave: "OT/Leave", cutoff: "Cut-off", agencies: "Agencies", fleet: "Fleet", workorders: "WOs", pm: "PM", kpi: "KPIs", efuel: "Fuel", fuel: "Fuel", tickets: "Tickets", lineup: "Line-up", stockyard: "Stockyard", production: "Production", sof: "SOF", lct: "LCT", shift: "Shift", survey: "Survey", noms: "Noms", approvals: "Approve", reports: "Reports" };
-const MORE_TITLE = { sof: ["SOF events (M1)", "Events and live laytime"], lct: ["LCT / barge trips (M3)", "Trip tickets and cycle times"],
-  shift: ["Shift attendance & turnover (M9/M10)", "Per shift"], survey: ["Draft survey / daily update (M2)", "Daily reports and laytime update"],
-  noms: ["Nominations (M0)", "Vessels, ETA, cargo and commercial terms"] };
+// Module codes (M1, H2, P4 …) stay internal: they key the permissions and the server's policies, but a gap in the
+// numbering means nothing to anyone reading a screen, so nothing on screen carries a code.
+const MORE_TITLE = { sof: ["SOF events", "Events and live laytime"], lct: ["LCT / barge trips", "Trip tickets and cycle times"],
+  shift: ["Shift attendance & turnover", "Per shift"], survey: ["Draft survey / daily update", "Daily reports and laytime update"],
+  noms: ["Nominations", "Vessels, ETA, cargo and commercial terms"] };
 /** department dashboards other than SMD: route d_<code> */
 const DEPT_ROUTE = /^d_([A-Z]{3})$/;
 const routeOk = (r) => !!ROUTES[r] || (DEPT_ROUTE.test(r) && V.myDepts().some((d) => d.code === r.slice(2)));
@@ -384,8 +386,11 @@ function toggleDept(code) {
   try { localStorage.setItem("cpc_open_depts", JSON.stringify([...openDepts])); } catch { /* storage off */ }
   paintSide();
 }
+/** a module code (M4, H2, PM) keys the permissions; it is never shown, so a tab's badge is an abbreviation of its name */
+const isModCode = (c) => /^(MD|[MPESHVQ][0-9A-Z]{1,2})$/.test(c || "");
 const sideBtn = ([r, label, code], cls = "") => h("button", { class: `${cls} ${app.route === r ? "on" : ""}`.trim(), title: label, "data-r": r,
-  onclick: () => app.go(r) }, h("span", { class: code ? "code" : "code abbr" }, code || label.slice(0, 2)), h("span", { class: "lbl" }, label));
+  onclick: () => app.go(r) }, h("span", { class: code && !isModCode(code) ? "code" : "code abbr" }, (isModCode(code) ? "" : code) || label.slice(0, 2)),
+h("span", { class: "lbl" }, label));
 function sideNav() {
   const out = [h("div", { class: "sec" }, "Overview"), sideBtn(["summary", "Dashboard summary", "Σ"]),
     sideBtn(["alerts", alertCount ? `Alerts (${alertCount})` : "Alerts", "!"], alertCrit ? "crit" : "")];

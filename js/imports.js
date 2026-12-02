@@ -231,6 +231,51 @@ export const IMPORTS = {
     existing: () => S.live("plan_target").map((x) => `p|${x.kpi}|${x.period}`),
     label1: (r) => `${r.kpi} ${r.period}`,
   },
+  mpd_production: {
+    label: "Monthly production", file: "CPC-DIN_MonthlyProduction_template",
+    cols: [
+      { h: "Month", k: "period", t: T.text, req: true, ex: "2026-01", note: "YYYY-MM. One row per month per mining area." },
+      { h: "Mining area or tenement", al: ["area", "block", "mining area", "tenement"], k: "block_id", ex: "Casiguran",
+        note: "A mining area ID, or a tenement name (Casiguran, Parcel 2). Leave blank for a site-wide total." },
+      { h: "Limonite (WMT)", al: ["limonite", "limo"], k: "limonite_wmt", t: T.float, ex: "42500" },
+      { h: "Transition (WMT)", al: ["transition", "trans"], k: "transition_wmt", t: T.float },
+      { h: "Saprolite (WMT)", al: ["saprolite", "sap"], k: "saprolite_wmt", t: T.float },
+      { h: "Low grade (WMT)", al: ["low grade", "lowgrade"], k: "lowgrade_wmt", t: T.float },
+      { h: "Ore total (WMT)", al: ["ore", "total ore"], k: "ore_wmt", t: T.float, note: "Leave blank and it is added up from the classes above. Filled in, it must agree with them within 1%." },
+      { h: "Waste (WMT)", al: ["waste"], k: "waste_wmt", t: T.float, ex: "96000" },
+      { h: "Topsoil (WMT)", al: ["topsoil"], k: "topsoil_wmt", t: T.float },
+      { h: "Movement (BCM)", al: ["bcm", "total bcm"], k: "move_bcm", t: T.float, note: "Total material moved in BCM, if the old reports carry it" },
+      { h: "Ni (%)", al: ["ni", "ni%", "grade ni"], k: "ni_pct", t: T.float, ex: "1.05", note: "Weighted average for the month" },
+      { h: "Fe (%)", al: ["fe", "fe%", "grade fe"], k: "fe_pct", t: T.float, ex: "48.2" },
+      { h: "Moisture (%)", al: ["moisture", "mc"], k: "moisture_pct", t: T.float },
+      { h: "Ore trips", al: ["trips"], k: "ore_trips", t: T.int, note: "Trip count, if the old reports carry it" },
+      { h: "Remarks", k: "remarks", t: T.text },
+    ],
+    prep(r, e) {
+      const mm = String(r.period || "").match(/^(\d{4})-(\d{1,2})/);
+      if (!mm || Number(mm[2]) < 1 || Number(mm[2]) > 12) e.push("Month must be YYYY-MM"); else r.period = `${mm[1]}-${pad(mm[2])}`;
+      if (r.block_id) {                                        // blank stays blank: a site-wide total
+        const q = norm(r.block_id);
+        const b = S.live("mine_block").find((x) => norm(x.block_code) === q);
+        const a = b ? null : S.live("mine_area").find((x) => norm(x.name) === q || norm(x.code) === q);
+        if (b) { r.block_id = b.id; r.area_id = null; }
+        else if (a) { r.area_id = a.id; r.block_id = null; }     // no mining area enrolled yet: the tenement is as fine as it gets
+        else e.push(`"${r.block_id}" is neither an enrolled mining area nor a tenement`);
+      } else { r.block_id = null; r.area_id = null; }
+      const cls = ["limonite_wmt", "transition_wmt", "saprolite_wmt", "lowgrade_wmt"].map((k) => r[k] || 0).reduce((t, v) => t + v, 0);
+      if (r.ore_wmt == null) r.ore_wmt = cls || null;
+      else if (cls && Math.abs(cls - r.ore_wmt) / r.ore_wmt > 0.01) e.push(`Ore total ${r.ore_wmt} does not agree with the classes (${Math.round(cls)})`);
+      for (const k of ["ni_pct", "fe_pct", "moisture_pct"]) if (r[k] != null && (r[k] < 0 || r[k] > 100)) e.push(`${k.replace("_pct", "")} must be a percentage`);
+      for (const k of ["limonite_wmt", "transition_wmt", "saprolite_wmt", "lowgrade_wmt", "ore_wmt", "waste_wmt", "topsoil_wmt", "move_bcm"]) {
+        if (r[k] != null && r[k] < 0) e.push(`${k} cannot be negative`);
+      }
+      if (!r.ore_wmt && !r.waste_wmt && !r.topsoil_wmt) e.push("needs ore, waste or topsoil");
+    },
+    key: (r) => `mp|${r.period}|${r.block_id || "-"}|${r.area_id || "-"}`,
+    existing: () => S.live("mpd_production").map((x) => `mp|${x.period}|${x.block_id || "-"}|${x.area_id || "-"}`),
+    label1: (r) => `${r.period} \u00b7 ${r.block_id ? S.get("mine_block", r.block_id)?.block_code
+      : r.area_id ? S.get("mine_area", r.area_id)?.name : "whole site"}`,
+  },
   vessel: {
     label: "Vessels", file: "CPC-DIN_Vessels_template",
     cols: [

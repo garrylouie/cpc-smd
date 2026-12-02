@@ -22,9 +22,15 @@ const pitTix = (d1, d2) => P.ticketsBetween(d1, d2).filter((t) => P.counted(t) &
 const isOre = (t) => ["ore", "lowgrade"].includes(t.material);
 const wmtOf = (xs) => psum(xs.map((t) => t.wmt || 0));
 const pitOre = (d1, d2) => pitTix(d1, d2).filter(isOre);
-const pitBy = (g) => (d1, d2) => wmtOf(pitOre(d1, d2).filter((t) => CLS_GROUP()[t.ore_class] === g));
-const ore = (a, b) => wmtOf(pitOre(a, b));
-const waste = (a, b) => wmtOf(pitTix(a, b).filter((t) => !isOre(t)));
+// A month keyed in from the old reports (Production → Monthly production) is the figure of record for that month:
+// the import answers first, and the tickets are consulted only for months it does not cover.
+const CLS_COL = { Limonite: "limonite_wmt", Transition: "transition_wmt", Saprolite: "saprolite_wmt" };
+const pitBy = (g) => (d1, d2) => {
+  const imp = P.importedTotal(d1, d2, (r) => r[CLS_COL[g]]);
+  return imp == null ? wmtOf(pitOre(d1, d2).filter((t) => CLS_GROUP()[t.ore_class] === g)) : imp;
+};
+const ore = (a, b) => P.importedTotal(a, b, P.oreOf) ?? wmtOf(pitOre(a, b));
+const waste = (a, b) => P.importedTotal(a, b, P.wasteOf) ?? wmtOf(pitTix(a, b).filter((t) => !isOre(t)));
 function shipped(d1, d2) {
   const out = [];
   for (const n of S.live("nomination").filter((x) => ["completed", "sailed"].includes(x.state))) {
@@ -83,8 +89,10 @@ export const GROUPS = [["1", "1 · Production"], ["2", "2 · Planning compliance
   ["5", "5 · Operational delays (unit-hours)"], ["6", "6 · Weather"], ["7", "7 · Stockpile and inventory"], ["8", "8 · Other departments (F-015)"]];
 export const KPIS = [
   // 1 Production
-  { code: "MOVE_WMT", grp: "1", name: "Total material movement", unit: "WMT", agg: "sum", dir: "high", auto: (a, b) => wmtOf(pitTix(a, b)) },
-  { code: "MOVE_BCM", grp: "1", name: "Total material movement", unit: "BCM", agg: "sum", dir: "high", auto: (a, b) => psum(pitTix(a, b).map((t) => t.bcm || 0)) || null },
+  { code: "MOVE_WMT", grp: "1", name: "Total material movement", unit: "WMT", agg: "sum", dir: "high",
+    auto: (a, b) => P.importedTotal(a, b, (r) => P.oreOf(r) + P.wasteOf(r)) ?? wmtOf(pitTix(a, b)) },
+  { code: "MOVE_BCM", grp: "1", name: "Total material movement", unit: "BCM", agg: "sum", dir: "high",
+    auto: (a, b) => P.importedTotal(a, b, (r) => r.move_bcm) || psum(pitTix(a, b).map((t) => t.bcm || 0)) || null },
   { code: "PROD_ORE", grp: "1", name: "Ore production", unit: "WMT", agg: "sum", dir: "high", auto: ore },
   { code: "PROD_LIMO", grp: "1", name: "  Limonite", unit: "WMT", agg: "sum", dir: "high", auto: pitBy("Limonite") },
   { code: "PROD_TRANS", grp: "1", name: "  Transition", unit: "WMT", agg: "sum", dir: "high", auto: pitBy("Transition") },
@@ -150,8 +158,13 @@ const target = (k, period) => S.live("plan_target").find((r) => r.kpi === k.code
 const closeness = (act, plan) => (plan ? Math.max(0, 1 - Math.abs(act - plan) / plan) : null);
 /** one KPI for a month, as of `asOf` (today, or month end for a past month) */
 export function monthRow(k, period, asOf = today()) {
-  const d1 = `${period}-01`, dm = monthEnd(period), end = asOf < dm ? asOf : dm;
-  const days = Number(dm.slice(8)), el = asOf < d1 ? 0 : Number(end.slice(8)), pr = target(k, period);
+  const d1 = `${period}-01`, dm = monthEnd(period);
+  // A month keyed in from the old reports is a whole month's figure, whatever today is: it is read as the full month,
+  // so the running month does not fall back to the tickets (there are none behind an imported month) and the
+  // compliance comparison is against the whole month's plan rather than a prorated slice of it.
+  const imported = P.monthIsImported(period);
+  const end = imported || asOf >= dm ? dm : asOf;
+  const days = Number(dm.slice(8)), el = imported ? days : asOf < d1 ? 0 : Number(end.slice(8)), pr = target(k, period);
   if (k.comp) {                                                           // planning compliance, computed from the production rows
     const items = (k.comp === "ALL" ? ["MOVE_WMT", "PROD_ORE", "WASTE"] : [k.comp]).map((c) => monthRow(kpi(c), period, asOf));
     const xs = items.filter((r) => r.planMtd != null && r.act != null).map((r) => closeness(r.act, r.planMtd));

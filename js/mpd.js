@@ -176,6 +176,52 @@ export function pitOutput(ts) {
 }
 export const ticketsBetween = (d1, d2) => tickets().filter((t) => t.prod_date >= d1 && t.prod_date <= d2);
 
+// ---------------------------------------------------------------- monthly production keyed from the old reports
+// The 2026 season was run on paper, so there are no tickets behind it. Where a month has imported rows, those rows
+// ARE the production figure for that month and the tickets are not consulted: that keeps the two from being added up.
+export const prodImported = () => S.live("mpd_production");
+export const prodMonths = () => [...new Set(prodImported().map((r) => r.period))].sort();
+const lastDay = (period) => { const [y, m] = period.split("-").map(Number); return `${period}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`; };
+/** the whole months a window covers, or null when it does not start on a 1st and end on a month end */
+export function wholeMonths(d1, d2) {
+  if (!/^\d{4}-\d{2}-01$/.test(d1) || d2 !== lastDay(d2.slice(0, 7))) return null;
+  const out = [];
+  for (let p = d1.slice(0, 7); p <= d2.slice(0, 7); ) {
+    out.push(p);
+    const [y, m] = p.split("-").map(Number);
+    p = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  }
+  return out;
+}
+/** ore for a row: the typed total, else the classes added up */
+export const oreOf = (r) => (r.ore_wmt != null ? r.ore_wmt : psum([r.limonite_wmt, r.transition_wmt, r.saprolite_wmt, r.lowgrade_wmt].map((x) => x || 0)));
+export const wasteOf = (r) => psum([r.waste_wmt, r.topsoil_wmt].map((x) => x || 0));
+/** the imported figure for a window, or null when the window is not made of imported whole months */
+export function importedTotal(d1, d2, pick) {
+  const ms = wholeMonths(d1, d2);
+  if (!ms) return null;
+  const rows = prodImported();
+  const have = new Set(rows.map((r) => r.period));
+  if (!ms.every((p) => have.has(p))) return null;                     // a part-imported window would mix sources
+  const inWin = rows.filter((r) => ms.includes(r.period));
+  const v = psum(inWin.map((r) => pick(r) || 0));
+  return Number.isFinite(v) ? v : null;
+}
+/** weighted average grade over the imported months of a window (weighted by ore), or null */
+export function importedGrade(d1, d2, el) {
+  const ms = wholeMonths(d1, d2);
+  if (!ms) return null;
+  const rows = prodImported().filter((r) => ms.includes(r.period) && r[el] != null && oreOf(r) > 0);
+  if (!rows.length) return null;
+  const w = psum(rows.map((r) => oreOf(r)));
+  return w ? psum(rows.map((r) => oreOf(r) * r[el])) / w : null;
+}
+/** does this month come from the import rather than from tickets? (for the "where this came from" note) */
+export const monthIsImported = (period) => prodImported().some((r) => r.period === period);
+/** what a monthly row is reported against: a mining area, else its tenement, else the whole site */
+export const prodWhere = (r) => (r.block_id ? S.get("mine_block", r.block_id)?.block_code || "?"
+  : r.area_id ? S.get("mine_area", r.area_id)?.name || "?" : "whole site");
+
 // ------------------------------------------------------------------ line-up (SOP-001, F-001) and plan
 export const lineups = () => S.live("shift_lineup").sort((a, b) => (b.prod_date + b.shift).localeCompare(a.prod_date + a.shift));
 export const lineupFor = (date, code, areaId = null) => S.live("shift_lineup").filter((l) => l.prod_date === date && l.shift === code && (!areaId || l.area_id === areaId));

@@ -562,7 +562,7 @@ export function shift(root, app) {
   const seg = (opts, cur, on) => h("div", { class: "seg" }, opts.map(([k, l]) => h("button", { class: cur === k ? "on" : "", onclick: () => on(k) }, l)));
   root.append(card(null, h("div", { class: "inrow" }, d, seg([["day", "Day"], ["night", "Night"]], shiftSel.code, (k) => { shiftSel.code = k; app.refresh(); })),
     M.HIDDEN_TABS.has("turnover") ? null                                      // off the menu for now: see HIDDEN_TABS in app.js
-      : h("div", {}, h("div", { style: "height:8px" }), seg([["att", "Attendance (M9)"], ["to", "Turnover (M10)"]], shiftSel.tab, (k) => { shiftSel.tab = k; app.refresh(); }))));
+      : h("div", {}, h("div", { style: "height:8px" }), seg([["att", "Attendance"], ["to", "Turnover"]], shiftSel.tab, (k) => { shiftSel.tab = k; app.refresh(); }))));
   const ws = M.findShift(shiftSel.date, shiftSel.code);
   if (shiftTab() === "att") attendance(root, app, ws); else turnover(root, app, ws);
 }
@@ -700,11 +700,11 @@ export function approvals(root, app) {
       onchange: (e) => { approvals.done = e.target.checked; app.refresh(); } }), h("span", {}, "Show locked records"))));
   const units = [];
   const noms = M.nominations().filter((n) => !n.migrated);
-  if (approvals.tab === "ship") for (const n of noms) units.push({ kind: "Shipment (M0/M1/M2/M8)", module: "M1", title: M.nomLabel(n), recs: M.shipmentRecords(n.id) });
+  if (approvals.tab === "ship") for (const n of noms) units.push({ kind: "Shipment", module: "M1", title: M.nomLabel(n), recs: M.shipmentRecords(n.id) });
   if (approvals.tab === "lct") for (const n of noms) for (const t of M.tripsFor(n.id)) units.push({ kind: "LCT trip", module: "M3",
     title: `${n.shipment_no} · ${S.get("craft", t.craft_id)?.name || "?"} ${t.trip_ticket_no}`, recs: [["lct_trip", t]] });
   if (approvals.tab === "shift") for (const w of S.live("work_shift").sort((a, b) => ms(b.starts_at) - ms(a.starts_at)).slice(0, 60))
-    units.push({ kind: "Shift (M9/M10)", module: "M9", title: M.shiftLabel(w), recs: M.shiftRecords(w) });
+    units.push({ kind: "Shift", module: "M9", title: M.shiftLabel(w), recs: M.shiftRecords(w) });
   const list = h("div", { class: "list cols" });
   let shown = 0;
   for (const u of units) {
@@ -745,7 +745,7 @@ export async function more(root, app) {
   if (ds.length > 1) items.push(item("Dashboard summary", "Year to date, all your departments", () => app.go("summary")));
   for (const d of ds) items.push(item(`${d.code} – ${d.name}`, d.code === "SMD" ? "Department dashboard and screens" : "Department dashboard",
     () => app.go(deptRoute(d.code))));
-  if (M.canSee("M8")) items.push(item("Anchorage & shifting (M8)", "Arrival and shifting between anchorage points", () => app.go("anchorage")));
+  if (M.canSee("M8")) items.push(item("Anchorage & shifting", "Arrival and shifting between anchorage points", () => app.go("anchorage")));
   for (const [r, t, sub] of app.extraNav()) items.push(item(t, sub, () => app.go(r)));
   items.push(item("Reports (PDF / Excel)", "Laytime, draft survey, despatch, LCT, shifts, vessel", () => app.go("reports")));
   items.push(item("Approvals", M.isApprover() ? "Approve, lock, return" : "Submit for approval", () => app.go("approvals")));
