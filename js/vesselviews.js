@@ -185,3 +185,15 @@ function vesselReport(r, f) {
     signatories: [Sig("Prepared by", "", "Shipment Clerk"), Sig("Checked by", "", "SMD Superintendent"), Sig("Approved by", "", "Operations Manager")],
     status: "draft", stem: `SMD_Vessel_${r.vessel.replace(/\W+/g, "_")}_${r.shipment}` };
 }
+
+/** The same vessel-against-vessel card for the SMD Dashboard, on the current season. */
+export function dashCompare(app) {
+  if (!M.canSee("M4")) return null;
+  const season = String(app.curSeason());
+  const rows = V.season(season);
+  if (!rows.length) return null;
+  st.season = season;
+  const c = compareCard(rows, app);
+  c.classList.add("span-all");
+  return c;
+}

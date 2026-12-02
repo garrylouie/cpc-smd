@@ -10,6 +10,7 @@ import { currentShiftKey, dhm, fmt, fmtDate, fmtDay, fromInput, greeting, local,
 import * as Sync from "./sync.js";
 import * as R from "./reports.js";
 import { openReport } from "./views2.js";
+import { dashCompare } from "./vesselviews.js";
 import { buildForm } from "./forms.js";
 
 const needNom = (root, app) => {
@@ -181,6 +182,7 @@ export function home(root, app) {
   const season = seasonCard(app.curSeason());
   season.classList.add("span2");
   root.append(season);
+  const cmpc = dashCompare(app); if (cmpc) root.append(cmpc);
   root.append(upcomingCard(app));
   const dash = h("div", { class: "dash" }, ...root.childNodes);      // laptops: cards side by side
   dash.querySelector(".mid")?.closest(".card")?.classList.add("span-all");

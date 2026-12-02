@@ -16,7 +16,7 @@ import * as EN from "./env.js";
 import * as MPE from "./mpe.js";
 import * as VV from "./vesselviews.js";
 
-const VERSION = "3.9.0";
+const VERSION = "3.9.1";
 V.SUMMARY_CARDS.MPD = MV.summaryCard;
 V.SUMMARY_CARDS.EMD = EV.emdSummaryCard;
 V.SUMMARY_CARDS.SCM = EV.scmSummaryCard;
