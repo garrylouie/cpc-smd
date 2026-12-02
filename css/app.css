@@ -407,10 +407,10 @@ table.grid tr:hover td:not(.rowhead):not(.act) { background: rgba(255, 255, 255,
 .cmptile .cmph { font-size: 12.5px; font-weight: 600; }
 .cmptile .cmpdir { font-size: 10.5px; margin-bottom: 6px; }
 .cmprow { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
-.cmprow .cmpn { flex: 0 0 76px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmprow .cmpn { flex: 0 0 118px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmprow .cmptrack { flex: 1 1 auto; height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; }
 .cmprow .cmpfill { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 .cmprow .cmpfill.good { background: var(--good, #2ea043); }
 .cmprow .cmpfill.bad { background: var(--bad, #cd463c); }
 .cmprow .cmpv { flex: 0 0 62px; text-align: right; font-size: 11.5px; font-variant-numeric: tabular-nums; }
-@media (max-width: 520px) { .cmprow .cmpn { flex-basis: 62px; } .cmprow .cmpv { flex-basis: 54px; } }
+@media (max-width: 520px) { .cmprow .cmpn { flex-basis: 96px; } .cmprow .cmpv { flex-basis: 54px; } }

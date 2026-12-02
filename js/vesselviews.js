@@ -69,6 +69,9 @@ export function vesselPerf(root, app) {
 
 /** One tile per KPI, the vessels in the same order in every tile, best bar green and worst red.
  *  Each KPI keeps its own scale: hours, days, WMT and USD never share an axis. */
+/** shipment number first: one vessel can serve several shipments in a season */
+const tag = (r) => `${r.shipment || ""} ${String(r.vessel || "").replace(/^M[.\/]?V\.?\s+/i, "")}`.trim();
+
 function tile(m, cmp, sc) {
   const xs = sc[m.k];
   const vals = xs.map((x) => x.v).filter((v) => v != null && Number.isFinite(v));
@@ -80,7 +83,7 @@ function tile(m, cmp, sc) {
     h("div", { class: "cmph" }, m.name, h("span", { class: "muted" }, m.pct ? "" : ` ${m.unit}`)),
     h("div", { class: "muted cmpdir" }, m.dir === "high" ? "more is better" : "less is better"),
     ...cmp.map((r, i) => h("div", { class: "cmprow" },
-      h("span", { class: "cmpn", title: `${r.vessel} · ${r.shipment}` }, r.vessel),
+      h("span", { class: "cmpn", title: `${r.vessel} · ${r.shipment}` }, tag(r)),
       h("span", { class: "cmptrack" }, h("span", { class: `cmpfill ${i === bestI ? "good" : i === worstI ? "bad" : ""}`.trim(),
         style: `width:${xs[i].v == null ? 0 : Math.max(2, (100 * Math.abs(xs[i].v)) / span)}%` })),
       h("b", { class: "cmpv" }, fmtV(xs[i].v)))));
@@ -106,13 +109,13 @@ function compareCard(rows, app) {
     : score <= 0.45 ? "background:rgba(205,70,60,.09)" : "");
   const fmtV = (m, v) => (v == null ? "–" : m.pct ? `${n0(v * 100)}%` : Math.abs(v) >= 100 ? n0(v) : n2(v));
   const table = h("div", { style: "overflow:auto" }, h("table", { class: "access cyc" },
-    h("tr", {}, h("th", {}, "KPI"), h("th", {}, ""), ...cmp.map((r) => h("th", { title: r.shipment }, r.vessel))),
+    h("tr", {}, h("th", {}, "KPI"), h("th", {}, ""), ...cmp.map((r) => h("th", { title: `${r.vessel} · ${r.shipment}` }, tag(r)))),
     live.map((m) => h("tr", {},
       h("td", {}, m.name), h("td", { class: "muted" }, m.pct ? "%" : m.unit),
       ...sc[m.k].map((x) => h("td", { style: heat(x.score) }, fmtV(m, x.v)))))));
   const c = card(`Vessel against vessel${st.month ? "" : ` · season ${st.season}`}`,
     h("div", { class: "inrow" }, pick),
-    h("div", { class: "muted" }, `${cmp.length} shipment(s), best loading rate first.${rate
+    h("div", { class: "muted" }, `${cmp.length} of ${rows.length} shipment(s) compared${rows.length > cmp.length && !st.month ? ` (not yet finished loading: ${rows.filter((r) => !r.completed).map((r) => r.shipment).join(", ")})` : ""}, best loading rate first.${rate
       ? ` ${rate.best.r.vessel} leads on loading rate at ${n0(rate.best.v)} WMT/day${cmp.length > 1 ? `, ${rate.worst.r.vessel} trails at ${n0(rate.worst.v)}` : ""}.` : ""}`),
     h("div", { class: "cmpgrid" }, live.map((m) => tile(m, cmp, sc))),
     h("h4", {}, "Every KPI, scored against this set"),
